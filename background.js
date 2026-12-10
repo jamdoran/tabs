@@ -199,9 +199,15 @@ async function ensureAlarm() {
 
 // The button toggles: if the grid is the tab you're looking at, close it and
 // go back to the tab you came from; otherwise open (or focus) the grid.
-async function toggleGrid() {
-  const [current] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (current?.url?.startsWith(GRID_URL)) {
+async function toggleGrid(clickedTab) {
+  // Prefer the tab Chrome says the button was clicked on; fall back to a query
+  // (e.g. when invoked via the keyboard shortcut without a tab).
+  const current =
+    clickedTab ?? (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+  const gridTabs = await chrome.tabs.query({ url: GRID_URL });
+  const onGrid =
+    !!current && (current.url?.startsWith(GRID_URL) || gridTabs.some((t) => t.id === current.id));
+  if (onGrid) {
     await closeGrid(current);
   } else {
     await openGrid(current);
@@ -240,7 +246,9 @@ async function openGrid(current) {
 
 // ---------- Event wiring ----------
 
-chrome.action.onClicked.addListener(() => toggleGrid());
+chrome.action.onClicked.addListener((tab) => {
+  toggleGrid(tab).catch((e) => console.error('Tab Grid toggle failed', e));
+});
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   if (!bulkCapturing) enqueueCapture(tabId, { delay: 300 });
