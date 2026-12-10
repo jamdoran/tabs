@@ -294,6 +294,14 @@ chrome.runtime.onStartup.addListener(async () => {
   captureActiveTabs();
 });
 
+// Esc on the grid page asks us to close it (so we can return to the previous tab).
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === 'close-grid' && sender.tab) {
+    closeGrid(sender.tab).finally(() => sendResponse(true));
+    return true;
+  }
+});
+
 // Long-lived port from the grid page for bulk capture with progress updates.
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'capture-all') return;

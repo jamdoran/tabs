@@ -295,11 +295,14 @@ searchEl.addEventListener('keydown', (e) => {
   } else if (e.key === 'ArrowDown') {
     e.preventDefault();
     visibleCards()[0]?.focus();
-  } else if (e.key === 'Escape') {
-    searchEl.value = '';
-    applyFilter();
   }
 });
+
+// Esc clears the filter if there is one; otherwise it closes the grid and
+// returns to the tab you came from.
+function closeGrid() {
+  chrome.runtime.sendMessage({ type: 'close-grid' }).catch(() => window.close());
+}
 
 groupEl.addEventListener('change', () => {
   localStorage.setItem('groupByWindow', String(groupEl.checked));
@@ -307,6 +310,17 @@ groupEl.addEventListener('change', () => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (searchEl.value) {
+      searchEl.value = '';
+      applyFilter();
+      searchEl.focus();
+    } else {
+      closeGrid();
+    }
+    return;
+  }
   if (e.key === '/' && document.activeElement !== searchEl) {
     e.preventDefault();
     searchEl.focus();

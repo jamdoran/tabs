@@ -12,6 +12,7 @@ the grid and return to the tab you were on.
 - The grid updates live as tabs open, close, move, or change title
 - Click a card to jump to that tab; × or middle-click to close it
 - Filter by title or URL (`/` to focus the search, `Enter` to open the first match)
+- `Esc` clears the filter, or closes the grid and returns to the tab you came from
 - Arrow keys move between cards, `Enter` opens, `Delete` closes
 - **Capture missing** briefly switches through tabs that have no thumbnail yet to grab one
 - Light and dark mode
