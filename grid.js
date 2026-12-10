@@ -1,0 +1,364 @@
+// Tab Grid page: renders every open tab as a card and keeps it in sync with
+// tab events and the thumbnails stored by the service worker.
+
+const gridEl = document.getElementById('grid');
+const countEl = document.getElementById('count');
+const searchEl = document.getElementById('search');
+const groupEl = document.getElementById('group');
+const captureBtn = document.getElementById('capture');
+const progressEl = document.getElementById('progress');
+const cardTpl = document.getElementById('card-tpl');
+
+const GRID_URL = chrome.runtime.getURL('grid.html');
+const cards = new Map(); // tabId -> card element
+const thumbs = new Map(); // tabId -> { dataUrl, ts, url }
+let selfTabId = null;
+
+groupEl.checked = localStorage.getItem('groupByWindow') !== 'false';
+
+function faviconUrl(pageUrl, size = 32) {
+  const u = new URL(chrome.runtime.getURL('/_favicon/'));
+  u.searchParams.set('pageUrl', pageUrl || '');
+  u.searchParams.set('size', String(size));
+  return u.toString();
+}
+
+function hostOf(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'file:' ? u.pathname.split('/').pop() || 'file' : u.host || u.protocol.replace(':', '');
+  } catch {
+    return url || '';
+  }
+}
+
+function timeAgo(ts) {
+  const s = Math.round((Date.now() - ts) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+// ---------- Cards ----------
+
+function createCard(tab) {
+  const el = cardTpl.content.firstElementChild.cloneNode(true);
+  el.dataset.tabId = tab.id;
+  el.addEventListener('click', (e) => {
+    if (e.target.closest('.close')) return;
+    activate(Number(el.dataset.tabId), Number(el.dataset.windowId));
+  });
+  el.addEventListener('auxclick', (e) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      closeTab(Number(el.dataset.tabId));
+    }
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') activate(Number(el.dataset.tabId), Number(el.dataset.windowId));
+    if (e.key === 'Delete' || e.key === 'Backspace') closeTab(Number(el.dataset.tabId));
+  });
+  el.querySelector('.close').addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeTab(Number(el.dataset.tabId));
+  });
+  cards.set(tab.id, el);
+  return el;
+}
+
+function updateCard(el, tab) {
+  el.dataset.windowId = tab.windowId;
+  el.dataset.search = `${tab.title || ''} ${tab.url || ''}`.toLowerCase();
+  el.classList.toggle('active', tab.active);
+  el.classList.toggle('discarded', !!tab.discarded);
+
+  const title = tab.title || tab.url || 'Untitled';
+  const titleEl = el.querySelector('.title');
+  if (titleEl.textContent !== title) titleEl.textContent = title;
+  const host = hostOf(tab.url || tab.pendingUrl);
+  const hostEl = el.querySelector('.host');
+  if (hostEl.textContent !== host) hostEl.textContent = host;
+
+  const fav = faviconUrl(tab.url || tab.pendingUrl, 32);
+  const favEl = el.querySelector('.favicon');
+  if (favEl.dataset.src !== fav) {
+    favEl.dataset.src = fav;
+    favEl.src = fav;
+    el.querySelector('.big-favicon').src = faviconUrl(tab.url || tab.pendingUrl, 64);
+  }
+
+  const badges = [];
+  if (tab.pinned) badges.push('Pinned');
+  if (tab.audible) badges.push(tab.mutedInfo?.muted ? 'Muted' : 'Playing');
+  if (tab.discarded) badges.push('Asleep');
+  const badgeEl = el.querySelector('.badges');
+  const badgeKey = badges.join('|');
+  if (badgeEl.dataset.key !== badgeKey) {
+    badgeEl.dataset.key = badgeKey;
+    badgeEl.replaceChildren(
+      ...badges.map((b) => {
+        const s = document.createElement('span');
+        s.className = 'badge';
+        s.textContent = b;
+        return s;
+      })
+    );
+  }
+
+  applyThumb(el, tab.id);
+}
+
+function applyThumb(el, tabId) {
+  const t = thumbs.get(tabId);
+  const img = el.querySelector('.shot');
+  if (t?.dataUrl) {
+    if (img.dataset.ts !== String(t.ts)) {
+      img.dataset.ts = String(t.ts);
+      img.src = t.dataUrl;
+    }
+    el.classList.add('has-shot');
+    el.title = `${el.querySelector('.title').textContent}\nThumbnail updated ${timeAgo(t.ts)}`;
+  } else {
+    img.removeAttribute('src');
+    delete img.dataset.ts;
+    el.classList.remove('has-shot');
+    el.title = el.querySelector('.title').textContent;
+  }
+}
+
+// ---------- Rendering ----------
+
+let renderTimer = null;
+function scheduleRender() {
+  clearTimeout(renderTimer);
+  renderTimer = setTimeout(render, 60);
+}
+
+async function render() {
+  const [windows, current] = await Promise.all([
+    chrome.windows.getAll({ populate: true, windowTypes: ['normal'] }),
+    chrome.windows.getCurrent(),
+  ]);
+
+  // Current window first, then the rest in their natural order.
+  windows.sort((a, b) => (b.id === current.id) - (a.id === current.id));
+
+  const seen = new Set();
+  const grouped = groupEl.checked;
+  const sections = [];
+  let flat = null;
+  let total = 0;
+
+  windows.forEach((win, i) => {
+    const tabs = win.tabs.filter((t) => t.id !== selfTabId && !(t.url || '').startsWith(GRID_URL));
+    total += tabs.length;
+    const cardEls = tabs.map((tab) => {
+      seen.add(tab.id);
+      const el = cards.get(tab.id) || createCard(tab);
+      updateCard(el, tab);
+      return el;
+    });
+
+    if (grouped) {
+      const section = document.createElement('section');
+      section.className = 'window-section';
+      const h2 = document.createElement('h2');
+      const label = win.id === current.id ? 'This window' : `Window ${i + 1}`;
+      h2.textContent = `${label} · ${tabs.length} tab${tabs.length === 1 ? '' : 's'}${win.incognito ? ' · Incognito' : ''}`;
+      const list = document.createElement('div');
+      list.className = 'cards';
+      list.append(...cardEls);
+      section.append(h2, list);
+      sections.push(section);
+    } else {
+      flat ??= Object.assign(document.createElement('div'), { className: 'cards' });
+      flat.append(...cardEls);
+    }
+  });
+
+  for (const id of [...cards.keys()]) if (!seen.has(id)) cards.delete(id);
+
+  // Moving elements drops focus, so remember and restore it.
+  const focusedId = document.activeElement?.closest?.('.card')?.dataset.tabId;
+  gridEl.replaceChildren(...(grouped ? sections : flat ? [flat] : []));
+  if (focusedId) cards.get(Number(focusedId))?.focus({ preventScroll: true });
+  countEl.textContent = `${total} tab${total === 1 ? '' : 's'} · ${windows.length} window${windows.length === 1 ? '' : 's'}`;
+  applyFilter();
+}
+
+function applyFilter() {
+  const q = searchEl.value.trim().toLowerCase();
+  const terms = q.split(/\s+/).filter(Boolean);
+  let visible = 0;
+  for (const el of cards.values()) {
+    const show = terms.every((t) => el.dataset.search.includes(t));
+    el.hidden = !show;
+    if (show) visible++;
+  }
+  for (const section of gridEl.querySelectorAll('.window-section')) {
+    section.hidden = ![...section.querySelectorAll('.card')].some((c) => !c.hidden);
+  }
+  let empty = gridEl.querySelector('.empty');
+  if (visible === 0) {
+    if (!empty) {
+      empty = Object.assign(document.createElement('div'), { className: 'empty' });
+      gridEl.append(empty);
+    }
+    empty.textContent = q ? 'No tabs match your filter.' : 'No other tabs open.';
+  } else {
+    empty?.remove();
+  }
+}
+
+// ---------- Actions ----------
+
+async function activate(tabId, windowId) {
+  await chrome.tabs.update(tabId, { active: true });
+  await chrome.windows.update(windowId, { focused: true });
+}
+
+async function closeTab(tabId) {
+  const el = cards.get(tabId);
+  const next = el && (nextVisible(el, 1) || nextVisible(el, -1));
+  await chrome.tabs.remove(tabId).catch(() => {});
+  next?.focus();
+}
+
+function visibleCards() {
+  return [...gridEl.querySelectorAll('.card')].filter((c) => !c.hidden);
+}
+
+function nextVisible(el, dir) {
+  const list = visibleCards();
+  const i = list.indexOf(el);
+  return i === -1 ? null : list[i + dir] || null;
+}
+
+// ---------- Thumbnails ----------
+
+async function loadThumbs() {
+  const all = await chrome.storage.local.get(null);
+  thumbs.clear();
+  for (const [key, val] of Object.entries(all)) {
+    if (key.startsWith('thumb:')) thumbs.set(Number(key.slice(6)), val);
+  }
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  for (const [key, { newValue }] of Object.entries(changes)) {
+    if (!key.startsWith('thumb:')) continue;
+    const id = Number(key.slice(6));
+    if (newValue) thumbs.set(id, newValue);
+    else thumbs.delete(id);
+    const el = cards.get(id);
+    if (el) applyThumb(el, id);
+  }
+});
+
+// ---------- Bulk capture ----------
+
+captureBtn.addEventListener('click', () => {
+  captureBtn.disabled = true;
+  progressEl.hidden = false;
+  const bar = progressEl.querySelector('.bar');
+  const label = progressEl.querySelector('.label');
+  label.textContent = 'Starting…';
+  const port = chrome.runtime.connect({ name: 'capture-all' });
+  port.onMessage.addListener((msg) => {
+    if (msg.type === 'progress') {
+      bar.style.width = msg.total ? `${(msg.done / msg.total) * 100}%` : '100%';
+      label.textContent = msg.total ? `Capturing ${Math.min(msg.done + 1, msg.total)} of ${msg.total}…` : 'Nothing to capture';
+    } else if (msg.type === 'done') {
+      port.disconnect();
+      setTimeout(() => {
+        progressEl.hidden = true;
+        bar.style.width = '0';
+        captureBtn.disabled = false;
+      }, 800);
+    }
+  });
+  port.onDisconnect.addListener(() => {
+    captureBtn.disabled = false;
+  });
+  port.postMessage({ type: 'start', onlyMissing: true });
+});
+
+// ---------- Search & keyboard ----------
+
+searchEl.addEventListener('input', applyFilter);
+searchEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    const first = visibleCards()[0];
+    if (first) activate(Number(first.dataset.tabId), Number(first.dataset.windowId));
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    visibleCards()[0]?.focus();
+  } else if (e.key === 'Escape') {
+    searchEl.value = '';
+    applyFilter();
+  }
+});
+
+groupEl.addEventListener('change', () => {
+  localStorage.setItem('groupByWindow', String(groupEl.checked));
+  render();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === '/' && document.activeElement !== searchEl) {
+    e.preventDefault();
+    searchEl.focus();
+    searchEl.select();
+    return;
+  }
+  const el = document.activeElement?.closest?.('.card');
+  if (!el) return;
+  const list = visibleCards();
+  const i = list.indexOf(el);
+  const cols = getComputedStyle(el.parentElement).gridTemplateColumns.split(' ').length;
+  const moves = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols };
+  if (e.key in moves) {
+    e.preventDefault();
+    const target = list[i + moves[e.key]];
+    if (target) target.focus();
+    else if (e.key === 'ArrowUp') searchEl.focus();
+  }
+});
+
+// ---------- Live updates ----------
+
+for (const evt of [
+  chrome.tabs.onCreated,
+  chrome.tabs.onRemoved,
+  chrome.tabs.onUpdated,
+  chrome.tabs.onMoved,
+  chrome.tabs.onActivated,
+  chrome.tabs.onAttached,
+  chrome.tabs.onDetached,
+  chrome.tabs.onReplaced,
+  chrome.windows.onCreated,
+  chrome.windows.onRemoved,
+]) {
+  evt.addListener(scheduleRender);
+}
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible') {
+    await loadThumbs();
+    render();
+    searchEl.focus();
+  }
+});
+
+// Refresh the "updated N min ago" tooltips occasionally.
+setInterval(() => {
+  for (const [id, el] of cards) applyThumb(el, id);
+}, 60_000);
+
+(async function init() {
+  selfTabId = (await chrome.tabs.getCurrent())?.id ?? null;
+  await loadThumbs();
+  await render();
+})();

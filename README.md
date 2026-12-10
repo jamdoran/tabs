@@ -1,0 +1,49 @@
+# Tab Grid
+
+A Chrome extension that shows all your open tabs as a grid of live thumbnails.
+Click the toolbar button (or press **Alt+Shift+G**) to open the grid.
+
+## Features
+
+- Thumbnail of every tab, grouped by window (current window first)
+- Kept up to date automatically: thumbnails refresh when you switch to a tab, when it
+  finishes loading, when its window gains focus, and every 30 seconds for visible tabs
+- The grid updates live as tabs open, close, move, or change title
+- Click a card to jump to that tab; × or middle-click to close it
+- Filter by title or URL (`/` to focus the search, `Enter` to open the first match)
+- Arrow keys move between cards, `Enter` opens, `Delete` closes
+- **Capture missing** briefly switches through tabs that have no thumbnail yet to grab one
+- Light and dark mode
+
+## Install (unpacked)
+
+1. Open `chrome://extensions`
+2. Turn on **Developer mode** (top right)
+3. Click **Load unpacked** and pick this folder
+4. Pin **Tab Grid** from the puzzle-piece menu so its button stays on the toolbar
+
+After editing the code, click the reload icon on the extension's card in `chrome://extensions`.
+
+## How it works
+
+Chrome only lets extensions screenshot the *visible* tab in each window
+(`chrome.tabs.captureVisibleTab`), so a tab gets a thumbnail once you've looked at it.
+Tabs you haven't visited since installing show their favicon until then — or use
+**Capture missing**.
+
+- `background.js` — service worker: captures, downscales (480px JPEG), and stores
+  thumbnails in `chrome.storage.local` keyed by tab id; prunes them when tabs close and
+  re-matches them by URL after a browser restart.
+- `grid.html` / `grid.js` / `grid.css` — the grid page; listens to tab events and
+  storage changes to stay current.
+- `scripts/make_icons.py` — regenerates the toolbar icons.
+
+Pages Chrome doesn't let extensions capture (`chrome://` pages, the Chrome Web Store,
+other extensions' pages) show a favicon placeholder.
+
+## Permissions
+
+- `tabs`, `<all_urls>` — read tab titles/URLs and capture the visible tab
+- `storage`, `unlimitedStorage` — keep thumbnails locally (nothing leaves your machine)
+- `alarms` — periodic refresh
+- `favicon` — show site icons
