@@ -1,7 +1,8 @@
 # Tab Grid
 
 A Chrome extension that shows all your open tabs as a grid of live thumbnails.
-Click the toolbar button (or press **Alt+Shift+G**) to open the grid.
+Click the toolbar button (or press **Alt+Shift+G**) to open the grid; click it again to close
+the grid and return to the tab you were on.
 
 ## Features
 

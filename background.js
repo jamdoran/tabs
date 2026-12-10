@@ -197,10 +197,34 @@ async function ensureAlarm() {
 
 // ---------- Opening the grid ----------
 
-async function openGrid() {
+// The button toggles: if the grid is the tab you're looking at, close it and
+// go back to the tab you came from; otherwise open (or focus) the grid.
+async function toggleGrid() {
   const [current] = await chrome.tabs.query({ active: true, currentWindow: true });
-  // Grab a fresh shot of what the user was just looking at.
-  if (current && !current.url?.startsWith(GRID_URL)) {
+  if (current?.url?.startsWith(GRID_URL)) {
+    await closeGrid(current);
+  } else {
+    await openGrid(current);
+  }
+}
+
+async function closeGrid(gridTab) {
+  const { returnTabId } = await chrome.storage.session.get('returnTabId');
+  if (returnTabId != null) {
+    const back = await chrome.tabs.get(returnTabId).catch(() => null);
+    if (back) {
+      await chrome.tabs.update(back.id, { active: true }).catch(() => {});
+      await chrome.windows.update(back.windowId, { focused: true }).catch(() => {});
+    }
+  }
+  await chrome.tabs.remove(gridTab.id).catch(() => {});
+}
+
+async function openGrid(current) {
+  // Remember where we came from so a second click can return there, and grab
+  // a fresh shot of what the user was just looking at.
+  if (current) {
+    await chrome.storage.session.set({ returnTabId: current.id });
     await enqueueCapture(current.id);
   }
 
@@ -216,7 +240,7 @@ async function openGrid() {
 
 // ---------- Event wiring ----------
 
-chrome.action.onClicked.addListener(() => openGrid());
+chrome.action.onClicked.addListener(() => toggleGrid());
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   if (!bulkCapturing) enqueueCapture(tabId, { delay: 300 });
