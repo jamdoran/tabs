@@ -38,11 +38,33 @@ function hostOf(url) {
   }
 }
 
-function timeAgo(ts) {
-  const s = Math.round((Date.now() - ts) / 1000);
+// Relative ("5 min ago") within the last 12 hours, exact time beyond that:
+// "8:05 AM" today, "Yesterday 4:10 PM", "Mon 4:10 PM" this week,
+// "Dec 3, 4:10 PM" this year, "Dec 3, 2025, 4:10 PM" before that.
+const EXACT_AFTER_MS = 12 * 60 * 60 * 1000;
+const fmtTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const fmtWeekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
+const fmtDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const fmtDateYear = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+
+function lastVisitedLabel(ts, now = Date.now()) {
+  if (now - ts < EXACT_AFTER_MS) return timeAgo(ts, now);
+  const d = new Date(ts);
+  const startOfToday = new Date(now).setHours(0, 0, 0, 0);
+  const dayMs = 24 * 60 * 60 * 1000;
+  const time = fmtTime.format(d);
+  if (ts >= startOfToday) return time;
+  if (ts >= startOfToday - dayMs) return `Yesterday ${time}`;
+  if (ts >= startOfToday - 6 * dayMs) return `${fmtWeekday.format(d)} ${time}`;
+  if (d.getFullYear() === new Date(now).getFullYear()) return `${fmtDate.format(d)}, ${time}`;
+  return `${fmtDateYear.format(d)}, ${time}`;
+}
+
+function timeAgo(ts, now = Date.now()) {
+  const s = Math.round((now - ts) / 1000);
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} d ago`;
 }
 
@@ -83,7 +105,7 @@ function updateCard(el, tab) {
   const titleEl = el.querySelector('.title');
   if (titleEl.textContent !== title) titleEl.textContent = title;
   let host = hostOf(tab.url || tab.pendingUrl);
-  if (sortingByRecent() && tab.lastAccessed) host += ` · ${timeAgo(tab.lastAccessed)}`;
+  if (sortingByRecent() && tab.lastAccessed) host += ` · ${lastVisitedLabel(tab.lastAccessed)}`;
   const hostEl = el.querySelector('.host');
   if (hostEl.textContent !== host) hostEl.textContent = host;
 
