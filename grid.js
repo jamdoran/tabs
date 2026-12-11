@@ -9,10 +9,15 @@ const sortEl = document.getElementById('sort');
 const captureBtn = document.getElementById('capture');
 const progressEl = document.getElementById('progress');
 const cardTpl = document.getElementById('card-tpl');
+const closedEl = document.getElementById('closed');
 
 const GRID_URL = chrome.runtime.getURL('grid.html');
 const cards = new Map(); // tabId -> card element
 const thumbs = new Map(); // tabId -> { dataUrl, ts, url }
+const selected = new Set(); // tabIds picked for bulk actions
+let closedThumbs = []; // [{ url, dataUrl, ts }] saved when tabs close
+let dupToClose = new Set(); // tabIds that "Close duplicates" would close
+let lastClicked = null; // anchor for Shift-click range selection
 let selfTabId = null;
 
 groupEl.checked = localStorage.getItem('groupByWindow') !== 'false';
@@ -81,7 +86,12 @@ function createCard(tab) {
   el.dataset.tabId = tab.id;
   el.addEventListener('click', (e) => {
     if (e.target.closest('.close')) return;
-    activate(Number(el.dataset.tabId), Number(el.dataset.windowId));
+    const id = Number(el.dataset.tabId);
+    // Selecting: the round check, Cmd/Ctrl-click, Shift-click for a range, or
+    // any plain click once something is already selected.
+    if (e.shiftKey && lastClicked != null) return selectRange(lastClicked, id);
+    if (e.target.closest('.select') || e.metaKey || e.ctrlKey || selected.size) return toggleSelect(id);
+    activate(id, Number(el.dataset.windowId));
   });
   el.addEventListener('auxclick', (e) => {
     if (e.button === 1) {
@@ -91,7 +101,10 @@ function createCard(tab) {
   });
   el.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') activate(Number(el.dataset.tabId), Number(el.dataset.windowId));
-    if (e.key === 'Delete' || e.key === 'Backspace') closeTab(Number(el.dataset.tabId));
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (selected.size) closeSelected();
+      else closeTab(Number(el.dataset.tabId));
+    }
   });
   el.querySelector('.close').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -102,6 +115,7 @@ function createCard(tab) {
 }
 
 function updateCard(el, tab) {
+  el._tab = tab;
   el.dataset.windowId = tab.windowId;
   el.dataset.search = `${tab.title || ''} ${tab.url || ''}`.toLowerCase();
   el.classList.toggle('active', tab.active);
@@ -129,6 +143,7 @@ function updateCard(el, tab) {
   if (tab.pinned) badges.push('Pinned');
   if (tab.audible) badges.push(tab.mutedInfo?.muted ? 'Muted' : 'Playing');
   if (tab.discarded) badges.push('Asleep');
+  if (dupToClose.has(tab.id)) badges.push('Duplicate');
   const badgeEl = el.querySelector('.badges');
   const badgeKey = badges.join('|');
   if (badgeEl.dataset.key !== badgeKey) {
@@ -136,7 +151,7 @@ function updateCard(el, tab) {
     badgeEl.replaceChildren(
       ...badges.map((b) => {
         const s = document.createElement('span');
-        s.className = 'badge';
+        s.className = b === 'Duplicate' ? 'badge dup' : 'badge';
         s.textContent = b;
         return s;
       })
@@ -147,7 +162,9 @@ function updateCard(el, tab) {
 }
 
 function applyThumb(el, tabId) {
-  const t = thumbs.get(tabId);
+  // Fall back to a saved thumbnail of the same page, e.g. for a tab just
+  // reopened from Recently closed (reopened tabs get new ids).
+  const t = thumbs.get(tabId) ?? closedThumbs.find((c) => c.url === el._tab?.url);
   const img = el.querySelector('.shot');
   if (t?.dataUrl) {
     if (img.dataset.ts !== String(t.ts)) {
@@ -180,6 +197,9 @@ async function render() {
 
   // Current window first, then the rest in their natural order.
   windows.sort((a, b) => (b.id === current.id) - (a.id === current.id));
+
+  const allTabs = windows.flatMap((w) => w.tabs).filter((t) => t.id !== selfTabId && !(t.url || '').startsWith(GRID_URL));
+  dupToClose = findDuplicates(allTabs);
 
   const seen = new Set();
   const grouped = groupEl.checked;
@@ -233,6 +253,8 @@ async function render() {
   gridEl.replaceChildren(...(grouped ? sections : flat ? [flat] : []));
   if (focusedId) cards.get(Number(focusedId))?.focus({ preventScroll: true });
   countEl.textContent = `${total} tab${total === 1 ? '' : 's'} · ${windows.length} window${windows.length === 1 ? '' : 's'}`;
+  updateDedupeButton();
+  syncSelection();
   applyFilter();
 }
 
@@ -245,6 +267,10 @@ function applyFilter() {
     el.hidden = !show;
     if (show) visible++;
   }
+  for (const el of closedEl.querySelectorAll('.card')) {
+    el.hidden = !terms.every((t) => el.dataset.search.includes(t));
+  }
+  closedEl.hidden = !closedEl.querySelector('.card:not([hidden])');
   for (const section of gridEl.querySelectorAll('.window-section')) {
     section.hidden = ![...section.querySelectorAll('.card')].some((c) => !c.hidden);
   }
@@ -370,13 +396,20 @@ groupEl.addEventListener('change', () => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     e.preventDefault();
-    if (searchEl.value) {
+    if (selected.size) {
+      clearSelection();
+    } else if (searchEl.value) {
       searchEl.value = '';
       applyFilter();
       searchEl.focus();
     } else {
       closeGrid();
     }
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'a' && document.activeElement !== searchEl) {
+    e.preventDefault();
+    selectAllVisible();
     return;
   }
   if (e.key === '/' && document.activeElement !== searchEl) {
@@ -420,6 +453,7 @@ document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible') {
     await loadThumbs();
     render();
+    renderClosed();
     searchEl.focus();
   }
 });
@@ -434,4 +468,243 @@ setInterval(() => {
   selfTabId = (await chrome.tabs.getCurrent())?.id ?? null;
   await loadThumbs();
   await render();
+  renderClosed();
 })();
+
+// ---------- Toast ----------
+
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+function toast(message, action) {
+  toastEl.querySelector('.toast-msg').textContent = message;
+  const btn = toastEl.querySelector('.toast-act');
+  btn.hidden = !action;
+  if (action) {
+    btn.textContent = action.label;
+    btn.onclick = () => {
+      toastEl.hidden = true;
+      action.run();
+    };
+  }
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toastEl.hidden = true), 7000);
+}
+
+// Close tabs, then offer Undo by restoring exactly those tabs from Chrome's
+// recently-closed list (matched by URL, most recent first).
+async function closeTabsWithUndo(tabIds, message) {
+  if (!tabIds.length) return;
+  const urls = tabIds.map((id) => cards.get(id)?._tab?.url).filter(Boolean);
+  await chrome.tabs.remove(tabIds).catch(() => {});
+  toast(message, {
+    label: 'Undo',
+    run: async () => {
+      const recent = await chrome.sessions.getRecentlyClosed({ maxResults: 25 });
+      const want = [...urls];
+      for (const entry of recent) {
+        const url = entry.tab?.url;
+        const i = url ? want.indexOf(url) : -1;
+        if (i === -1) continue;
+        want.splice(i, 1);
+        await chrome.sessions.restore(entry.tab.sessionId).catch(() => {});
+        if (!want.length) break;
+      }
+      // Restoring focuses the restored tab; come back to the grid.
+      if (selfTabId != null) chrome.tabs.update(selfTabId, { active: true });
+    },
+  });
+}
+
+// ---------- 1. Duplicates ----------
+
+const dedupeBtn = document.getElementById('dedupe');
+
+// Same page = same URL ignoring the #fragment and a trailing slash.
+function dupKey(url) {
+  try {
+    const u = new URL(url);
+    u.hash = '';
+    let key = u.toString();
+    if (key.endsWith('/') && u.pathname !== '/') key = key.slice(0, -1);
+    return key;
+  } catch {
+    return url || '';
+  }
+}
+
+// For each page open more than once, keep the copy used most recently (and any
+// pinned copies); return the ids of the rest.
+function findDuplicates(tabs) {
+  const byKey = new Map();
+  for (const t of tabs) {
+    const url = t.url || t.pendingUrl;
+    if (!url) continue;
+    const key = dupKey(url);
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(t);
+  }
+  const close = new Set();
+  for (const group of byKey.values()) {
+    if (group.length < 2) continue;
+    const keep = group.reduce((a, b) => ((b.lastAccessed ?? 0) > (a.lastAccessed ?? 0) ? b : a));
+    for (const t of group) if (t !== keep && !t.pinned) close.add(t.id);
+  }
+  return close;
+}
+
+function updateDedupeButton() {
+  const n = dupToClose.size;
+  dedupeBtn.hidden = n === 0;
+  dedupeBtn.textContent = `Close ${n} duplicate${n === 1 ? '' : 's'}`;
+}
+
+dedupeBtn.addEventListener('click', () => {
+  const ids = [...dupToClose];
+  closeTabsWithUndo(ids, `Closed ${ids.length} duplicate tab${ids.length === 1 ? '' : 's'}`);
+});
+
+// ---------- 2. Multi-select ----------
+
+const selectionBar = document.getElementById('selection-bar');
+const selectionCount = document.getElementById('selection-count');
+
+function toggleSelect(id) {
+  if (selected.has(id)) selected.delete(id);
+  else selected.add(id);
+  lastClicked = id;
+  syncSelection();
+}
+
+function selectRange(fromId, toId) {
+  const list = visibleCards().map((c) => Number(c.dataset.tabId));
+  const a = list.indexOf(fromId);
+  const b = list.indexOf(toId);
+  if (a === -1 || b === -1) return toggleSelect(toId);
+  for (let i = Math.min(a, b); i <= Math.max(a, b); i++) selected.add(list[i]);
+  lastClicked = toId;
+  syncSelection();
+}
+
+function selectAllVisible() {
+  for (const c of visibleCards()) selected.add(Number(c.dataset.tabId));
+  syncSelection();
+}
+
+function clearSelection() {
+  selected.clear();
+  lastClicked = null;
+  syncSelection();
+}
+
+function syncSelection() {
+  for (const id of [...selected]) if (!cards.has(id)) selected.delete(id);
+  for (const [id, el] of cards) {
+    const on = selected.has(id);
+    el.classList.toggle('selected', on);
+    el.querySelector('.select').setAttribute('aria-pressed', String(on));
+  }
+  document.body.classList.toggle('selecting', selected.size > 0);
+  selectionBar.hidden = selected.size === 0;
+  selectionCount.textContent = `${selected.size} selected`;
+}
+
+// Selected tabs in the order they appear in the grid.
+function selectedInOrder() {
+  return visibleCards()
+    .map((c) => Number(c.dataset.tabId))
+    .filter((id) => selected.has(id))
+    .concat([...selected].filter((id) => !cards.get(id) || cards.get(id).hidden));
+}
+
+function closeSelected() {
+  const ids = selectedInOrder();
+  clearSelection();
+  closeTabsWithUndo(ids, `Closed ${ids.length} tab${ids.length === 1 ? '' : 's'}`);
+}
+
+async function moveSelectedToNewWindow() {
+  const [first, ...rest] = selectedInOrder();
+  if (first == null) return;
+  clearSelection();
+  const win = await chrome.windows.create({ tabId: first, focused: false });
+  if (rest.length) await chrome.tabs.move(rest, { windowId: win.id, index: -1 }).catch(() => {});
+  toast(`Moved ${rest.length + 1} tab${rest.length ? 's' : ''} to a new window`);
+}
+
+selectionBar.addEventListener('click', (e) => {
+  const act = e.target.closest('button')?.dataset.act;
+  if (act === 'close') closeSelected();
+  else if (act === 'window') moveSelectedToNewWindow();
+  else if (act === 'all') selectAllVisible();
+  else if (act === 'clear') clearSelection();
+});
+
+// ---------- 3. Recently closed ----------
+
+const closedList = closedEl.querySelector('.closed-cards');
+const CLOSED_SHOWN = 12;
+
+async function renderClosed() {
+  const [recent, stored] = await Promise.all([
+    chrome.sessions.getRecentlyClosed({ maxResults: 25 }),
+    chrome.storage.local.get('closedThumbs'),
+  ]);
+  closedThumbs = stored.closedThumbs ?? [];
+  for (const [id, card] of cards) if (!thumbs.has(id)) applyThumb(card, id);
+  const shotFor = (url) => closedThumbs.find((t) => t.url === url)?.dataUrl;
+
+  const items = [];
+  for (const entry of recent) {
+    if (entry.tab) {
+      if ((entry.tab.url || '').startsWith(GRID_URL)) continue; // the grid itself
+      items.push({ sessionId: entry.tab.sessionId, tab: entry.tab, when: entry.lastModified });
+    } else if (entry.window) {
+      const tabs = entry.window.tabs.filter((t) => !(t.url || '').startsWith(GRID_URL));
+      if (!tabs.length) continue;
+      items.push({ sessionId: entry.window.sessionId, tab: tabs[0], when: entry.lastModified, windowTabs: tabs.length });
+    }
+    if (items.length >= CLOSED_SHOWN) break;
+  }
+
+  closedList.replaceChildren(
+    ...items.map((item) => {
+      const el = cardTpl.content.firstElementChild.cloneNode(true);
+      el.classList.add('closed-card');
+      el.querySelector('.close').remove();
+      el.querySelector('.select').remove();
+      const title = item.windowTabs
+        ? `Window · ${item.windowTabs} tab${item.windowTabs === 1 ? '' : 's'}`
+        : item.tab.title || item.tab.url || 'Untitled';
+      el.querySelector('.title').textContent = title;
+      el.querySelector('.host').textContent = item.windowTabs ? item.tab.title || hostOf(item.tab.url) : hostOf(item.tab.url);
+      el.querySelector('.when').textContent = `Closed ${lastVisitedLabel(item.when * 1000)}`.replace('Closed just now', 'Just closed');
+      el.querySelector('.favicon').src = faviconUrl(item.tab.url, 32);
+      el.querySelector('.big-favicon').src = faviconUrl(item.tab.url, 64);
+      const shot = shotFor(item.tab.url);
+      if (shot) {
+        el.querySelector('.shot').src = shot;
+        el.classList.add('has-shot');
+      }
+      el.dataset.search = `${title} ${item.tab.title || ''} ${item.tab.url || ''}`.toLowerCase();
+      el.title = `Reopen: ${title}`;
+      el.addEventListener('click', () => chrome.sessions.restore(item.sessionId));
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') chrome.sessions.restore(item.sessionId);
+      });
+      return el;
+    })
+  );
+  closedEl.hidden = items.length === 0;
+  applyFilter();
+}
+
+let closedTimer = null;
+function scheduleClosed() {
+  clearTimeout(closedTimer);
+  closedTimer = setTimeout(renderClosed, 150);
+}
+chrome.sessions.onChanged.addListener(scheduleClosed);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.closedThumbs) scheduleClosed();
+});

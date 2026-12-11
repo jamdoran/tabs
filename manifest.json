@@ -3,7 +3,7 @@
   "name": "Tab Grid",
   "version": "1.0.0",
   "description": "See all your open tabs as a live grid of thumbnails.",
-  "permissions": ["tabs", "storage", "unlimitedStorage", "alarms", "favicon"],
+  "permissions": ["tabs", "storage", "unlimitedStorage", "alarms", "favicon", "sessions"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js",

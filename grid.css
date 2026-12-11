@@ -64,6 +64,22 @@ h1 { margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap; }
 
 .toggle { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; user-select: none; }
 
+.tool-btn {
+  margin-left: auto;
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, #e5534b 45%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, #e5534b 10%, var(--surface));
+  color: color-mix(in srgb, #e5534b 75%, var(--text));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tool-btn:hover { background: color-mix(in srgb, #e5534b 18%, var(--surface)); }
+/* When there are no duplicates, Capture missing takes the right-hand slot. */
+.tool-btn[hidden] + #capture { margin-left: auto; }
+
 /* Segmented control */
 .seg {
   display: inline-flex;
@@ -91,7 +107,6 @@ h1 { margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap; }
 .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 button#capture {
-  margin-left: auto;
   padding: 5px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -158,7 +173,7 @@ main { padding: 16px 24px 48px; }
 }
 .placeholder .big-favicon { width: 44px; height: 44px; opacity: 0.85; }
 
-.badges { position: absolute; top: 9px; left: 9px; display: flex; gap: 4px; }
+.badges { position: absolute; top: 9px; left: 40px; display: flex; gap: 4px; }
 .badge, .when {
   padding: 3px 8px;
   border-radius: 999px;
@@ -216,3 +231,129 @@ main { padding: 16px 24px 48px; }
 .close:hover { opacity: 1; background: rgba(255, 255, 255, 0.2); }
 
 .empty { color: var(--muted); text-align: center; padding: 64px 0; }
+
+/* ---------- Duplicates ---------- */
+
+.badges .badge.dup { background: rgba(229, 83, 75, 0.85); }
+
+/* ---------- Selection ---------- */
+
+.select {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 50%;
+  background: rgba(20, 20, 20, 0.35);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s;
+}
+.card:hover .select, .card:focus-within .select, body.selecting .card .select { opacity: 1; }
+.select:hover { background: rgba(20, 20, 20, 0.55); }
+.card.selected .select { opacity: 1; background: var(--accent); border-color: #fff; }
+.card.selected .select::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 2px;
+  width: 6px;
+  height: 11px;
+  border: solid #fff;
+  border-width: 0 2.5px 2.5px 0;
+  transform: rotate(45deg);
+}
+.card.selected { box-shadow: 0 0 0 3px var(--accent), 0 14px 30px -10px color-mix(in srgb, var(--accent) 45%, transparent); }
+.card.selected .thumb { filter: brightness(0.85); }
+body.selecting .card:not(.selected) { opacity: 0.85; }
+
+.selection-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 20;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 16px;
+  border-radius: 12px;
+  background: #1f2328;
+  color: #fff;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+  font-size: 12.5px;
+}
+.selection-bar[hidden] { display: none; }
+#selection-count { font-weight: 600; margin-right: 8px; white-space: nowrap; }
+.selection-bar button {
+  padding: 6px 12px;
+  border: none;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.selection-bar button:hover { background: rgba(255, 255, 255, 0.2); }
+.selection-bar button[data-act='close'] { background: #d1453b; }
+.selection-bar button[data-act='close']:hover { background: #e5534b; }
+.selection-bar .sel-clear { width: 30px; padding: 6px 0; font-size: 16px; line-height: 1; background: transparent; }
+
+/* ---------- Toast ---------- */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 30;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 10px 10px 16px;
+  border-radius: 12px;
+  background: #1f2328;
+  color: #fff;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+  font-size: 12.5px;
+}
+.toast[hidden] { display: none; }
+body.selecting .toast { bottom: 80px; }
+.toast-act {
+  padding: 5px 12px;
+  border: none;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #8ab4ff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.toast-act[hidden] { display: none; }
+.toast-act:hover { background: rgba(255, 255, 255, 0.24); }
+
+/* ---------- Recently closed ---------- */
+
+.closed { padding: 0 24px 96px; }
+.closed[hidden] { display: none; }
+.closed h2 {
+  margin: 8px 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.closed-cards { --card-min: 190px; gap: 14px; }
+.closed-card { opacity: 0.72; filter: saturate(0.6); }
+.closed-card:hover, .closed-card:focus-visible { opacity: 1; filter: none; }
+.closed-card .badges { display: none; }
+.closed-card .scrim { padding-top: 40px; }
+.closed-card .title { font-size: 12px; }
+.closed-card .host { font-size: 11px; }

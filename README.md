@@ -13,6 +13,14 @@ the grid and return to the tab you were on.
   finishes loading, when its window gains focus, and every 30 seconds for visible tabs
 - The grid updates live as tabs open, close, move, or change title
 - Click a card to jump to that tab; × or middle-click to close it
+- **Close duplicates**: when the same page is open more than once, a button closes the
+  extra copies, keeping the one you used most recently (pinned copies are never closed).
+  Undo brings them back
+- **Select several tabs**: click the round check on a card, Cmd/Ctrl-click, or Shift-click
+  for a range (Cmd/Ctrl+A selects all). Then close them or move them to a new window.
+  Esc clears the selection
+- **Recently closed**: the last 12 closed tabs and windows, with thumbnails, at the bottom
+  of the grid; click one to reopen it
 - Filter by title or URL (`/` to focus the search, `Enter` to open the first match)
 - `Esc` clears the filter, or closes the grid and returns to the tab you came from
 - Arrow keys move between cards, `Enter` opens, `Delete` closes
@@ -51,3 +59,4 @@ other extensions' pages) show a favicon placeholder.
 - `storage`, `unlimitedStorage` — keep thumbnails locally (nothing leaves your machine)
 - `alarms` — periodic refresh
 - `favicon` — show site icons
+- `sessions` — list and reopen recently closed tabs

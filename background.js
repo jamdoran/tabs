@@ -362,8 +362,26 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'complete' && tab.active) enqueueCapture(tabId, { delay: 500 });
 });
 
+// When a tab closes, keep its thumbnail (keyed by URL) for the grid's
+// "Recently closed" row, then drop the per-tab entry.
+const CLOSED_THUMBS_KEY = 'closedThumbs';
+const CLOSED_THUMBS_MAX = 40;
+let closedThumbsOp = Promise.resolve();
+
 chrome.tabs.onRemoved.addListener((tabId) => {
-  chrome.storage.local.remove(thumbKey(tabId));
+  closedThumbsOp = closedThumbsOp
+    .then(async () => {
+      const key = thumbKey(tabId);
+      const got = await chrome.storage.local.get([key, CLOSED_THUMBS_KEY]);
+      const entry = got[key];
+      if (entry?.url && entry.dataUrl && !entry.url.startsWith(GRID_URL)) {
+        const list = (got[CLOSED_THUMBS_KEY] ?? []).filter((t) => t.url !== entry.url);
+        list.unshift({ url: entry.url, dataUrl: entry.dataUrl, ts: Date.now() });
+        await chrome.storage.local.set({ [CLOSED_THUMBS_KEY]: list.slice(0, CLOSED_THUMBS_MAX) });
+      }
+      await chrome.storage.local.remove(key);
+    })
+    .catch((e) => console.error('Saving closed thumbnail failed', e));
 });
 
 chrome.tabs.onReplaced.addListener(async (addedId, removedId) => {

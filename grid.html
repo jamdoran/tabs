@@ -16,10 +16,23 @@
       <button type="button" role="radio" data-value="recent" title="Most recently used first">Recent</button>
     </div>
     <label class="toggle"><input id="group" type="checkbox" checked> Group by window</label>
+    <button id="dedupe" class="tool-btn" type="button" hidden title="Close extra copies of the same page, keeping the one you used most recently"></button>
     <button id="capture" type="button" title="Briefly switches to each tab without a thumbnail to capture it">Capture missing</button>
   </header>
   <div id="progress" class="progress" hidden><div class="bar"></div><span class="label"></span></div>
   <main id="grid"></main>
+  <section id="closed" class="closed" hidden>
+    <h2>Recently closed</h2>
+    <div class="cards closed-cards"></div>
+  </section>
+  <div id="selection-bar" class="selection-bar" hidden>
+    <span id="selection-count"></span>
+    <button type="button" data-act="close">Close</button>
+    <button type="button" data-act="window">Move to new window</button>
+    <button type="button" data-act="all">Select all</button>
+    <button type="button" data-act="clear" class="sel-clear" aria-label="Clear selection" title="Clear selection (Esc)">×</button>
+  </div>
+  <div id="toast" class="toast" hidden><span class="toast-msg"></span><button type="button" class="toast-act"></button></div>
   <template id="card-tpl">
     <article class="card" tabindex="0">
       <div class="thumb">
@@ -27,6 +40,7 @@
         <div class="placeholder"><img class="big-favicon" alt=""></div>
         <div class="badges"></div>
       </div>
+      <button class="select" type="button" aria-label="Select tab" title="Select (or Cmd/Ctrl-click the card)"></button>
       <span class="when"></span>
       <div class="scrim">
         <div class="title-row">
