@@ -251,15 +251,13 @@ async function openGrid(current) {
   // Safety net: there should only ever be one grid tab.
   const extras = existing.filter((t) => t.id !== inWindow?.id).map((t) => t.id);
   if (extras.length) await chrome.tabs.remove(extras).catch(() => {});
+  // The grid always lives as the rightmost tab (index -1 = end of the window).
   if (inWindow) {
+    await chrome.tabs.move(inWindow.id, { index: -1 }).catch(() => {});
     await chrome.tabs.update(inWindow.id, { active: true });
     await chrome.windows.update(inWindow.windowId, { focused: true });
   } else {
-    await chrome.tabs.create({
-      url: GRID_URL,
-      windowId: current?.windowId,
-      index: current ? current.index + 1 : undefined,
-    });
+    await chrome.tabs.create({ url: GRID_URL, windowId: current?.windowId, index: 9999 });
   }
 }
 
