@@ -22,8 +22,13 @@
   <div id="progress" class="progress" hidden><div class="bar"></div><span class="label"></span></div>
   <main id="grid"></main>
   <section id="closed" class="closed" hidden>
-    <h2>Recently closed</h2>
+    <h2>Recently closed <span id="history-hint" class="hint"></span></h2>
     <div class="cards closed-cards"></div>
+  </section>
+  <section id="history" class="closed" hidden>
+    <h2 id="history-head"></h2>
+    <div class="cards closed-cards"></div>
+    <p id="history-more" class="history-more" hidden></p>
   </section>
   <div id="selection-bar" class="selection-bar" hidden>
     <span id="selection-count"></span>

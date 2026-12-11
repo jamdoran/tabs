@@ -6,6 +6,8 @@
 // focus, and on a periodic refresh. Thumbnails are downscaled and stored in
 // chrome.storage.local under "thumb:<tabId>", which the grid page listens to.
 
+import * as history from './history.js';
+
 const GRID_URL = chrome.runtime.getURL('grid.html');
 const THUMB_WIDTH = 480;
 const THUMB_QUALITY = 0.7;
@@ -400,17 +402,94 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === REFRESH_ALARM && !bulkCapturing) captureActiveTabs();
+  if (alarm.name !== REFRESH_ALARM) return;
+  if (!bulkCapturing) captureActiveTabs();
+  maybePruneHistory();
 });
+
+// ---------- Closed-tab history (90 days, searchable from the grid) ----------
+//
+// Chrome's recently-closed list (chrome.sessions) only holds the last 25
+// entries, so whenever it changes we copy anything new into our own log
+// (history.js), with a small thumbnail saved when the tab closed.
+
+const LOG_STATE_KEY = 'closedLogState'; // { mark: newest lastModified logged (s), keys: [...] }
+const HISTORY_THUMB_WIDTH = 240;
+let logOp = Promise.resolve();
+let lastPrune = 0;
+
+function loggable(url) {
+  if (!url || url.startsWith(GRID_URL)) return false;
+  return !/^(chrome:\/\/newtab|about:blank|chrome-search:)/i.test(url);
+}
+
+function logRecentlyClosed() {
+  logOp = logOp
+    .then(async () => {
+      await sleep(600); // let onRemoved save the closing tab's thumbnail first
+      const [recent, stored] = await Promise.all([
+        chrome.sessions.getRecentlyClosed({ maxResults: 25 }),
+        chrome.storage.local.get([LOG_STATE_KEY, CLOSED_THUMBS_KEY]),
+      ]);
+      const state = stored[LOG_STATE_KEY] ?? { mark: 0, keys: [] };
+      const shots = stored[CLOSED_THUMBS_KEY] ?? []; // newest first
+
+      const fresh = [];
+      for (const entry of recent) {
+        const tabs = entry.tab ? [entry.tab] : entry.window?.tabs ?? [];
+        for (const t of tabs) {
+          if (!loggable(t.url)) continue;
+          const key = `${entry.lastModified}|${t.url}`;
+          if (entry.lastModified < state.mark) continue;
+          if (entry.lastModified === state.mark && state.keys.includes(key)) continue;
+          fresh.push({ url: t.url, title: t.title || t.url, closedAt: entry.lastModified * 1000, key, lm: entry.lastModified });
+        }
+      }
+      if (!fresh.length) return;
+
+      for (const f of fresh) {
+        const shot = shots.find((s) => s.url === f.url);
+        if (shot) f.thumb = await resizeToBlob(shot.dataUrl, HISTORY_THUMB_WIDTH, 0.6).catch(() => undefined);
+      }
+      await history.addClosed(fresh.map(({ key, lm, ...record }) => record));
+
+      const mark = Math.max(state.mark, ...fresh.map((f) => f.lm));
+      const keys = (mark === state.mark ? state.keys : []).concat(fresh.filter((f) => f.lm === mark).map((f) => f.key));
+      await chrome.storage.local.set({ [LOG_STATE_KEY]: { mark, keys: keys.slice(-200) } });
+    })
+    .catch((e) => console.error('Logging closed tabs failed', e));
+  return logOp;
+}
+
+async function resizeToBlob(dataUrl, width, quality) {
+  const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+  const scale = Math.min(1, width / bitmap.width);
+  const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.convertToBlob({ type: 'image/jpeg', quality });
+}
+
+function maybePruneHistory() {
+  if (Date.now() - lastPrune < 6 * 60 * 60 * 1000) return;
+  lastPrune = Date.now();
+  history.prune().catch((e) => console.error('Pruning closed-tab history failed', e));
+}
+
+chrome.sessions.onChanged.addListener(() => logRecentlyClosed());
 
 chrome.runtime.onInstalled.addListener(async () => {
   await ensureAlarm();
+  logRecentlyClosed();
+  maybePruneHistory();
   await reconcile();
   captureActiveTabs();
 });
 
 chrome.runtime.onStartup.addListener(async () => {
   await ensureAlarm();
+  logRecentlyClosed();
+  maybePruneHistory();
   await reconcile();
   captureActiveTabs();
 });

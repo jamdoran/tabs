@@ -351,6 +351,9 @@ body.selecting .toast { bottom: 80px; }
   color: var(--muted);
 }
 .closed-cards { --card-min: 190px; gap: 14px; }
+.closed h2 .hint { margin-left: 8px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.history-more { color: var(--muted); font-size: 12px; margin: 14px 0 0; }
+.closed-card .when.many::after { content: attr(data-times); margin-left: 4px; opacity: 0.8; }
 .closed-card { opacity: 0.72; filter: saturate(0.6); }
 .closed-card:hover, .closed-card:focus-visible { opacity: 1; filter: none; }
 .closed-card .badges { display: none; }

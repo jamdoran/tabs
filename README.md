@@ -21,6 +21,9 @@ the grid and return to the tab you were on.
   Esc clears the selection
 - **Recently closed**: the last 12 closed tabs and windows, with thumbnails, at the bottom
   of the grid; click one to reopen it
+- **90 days of closed tabs**: every closed tab is kept for 90 days with a small thumbnail.
+  Type in the search box and matching closed tabs appear under your open ones; click to
+  reopen. Stored locally in IndexedDB and pruned automatically
 - Filter by title or URL (`/` to focus the search, `Enter` to open the first match)
 - `Esc` clears the filter, or closes the grid and returns to the tab you came from
 - Arrow keys move between cards, `Enter` opens, `Delete` closes
@@ -43,6 +46,7 @@ Chrome only lets extensions screenshot the *visible* tab in each window
 Tabs you haven't visited since installing show their favicon until then — or use
 **Capture missing**.
 
+- `history.js` — the 90-day closed-tab log (IndexedDB), shared by the worker and the grid.
 - `background.js` — service worker: captures, downscales (480px JPEG), and stores
   thumbnails in `chrome.storage.local` keyed by tab id; prunes them when tabs close and
   re-matches them by URL after a browser restart.

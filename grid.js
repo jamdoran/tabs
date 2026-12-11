@@ -1,6 +1,8 @@
 // Tab Grid page: renders every open tab as a card and keeps it in sync with
 // tab events and the thumbnails stored by the service worker.
 
+import * as history from './history.js';
+
 const gridEl = document.getElementById('grid');
 const countEl = document.getElementById('count');
 const searchEl = document.getElementById('search');
@@ -270,7 +272,8 @@ function applyFilter() {
   for (const el of closedEl.querySelectorAll('.card')) {
     el.hidden = !terms.every((t) => el.dataset.search.includes(t));
   }
-  closedEl.hidden = !closedEl.querySelector('.card:not([hidden])');
+  closedEl.hidden = !!q || !closedEl.querySelector('.card:not([hidden])');
+  scheduleHistorySearch(q);
   for (const section of gridEl.querySelectorAll('.window-section')) {
     section.hidden = ![...section.querySelectorAll('.card')].some((c) => !c.hidden);
   }
@@ -367,6 +370,7 @@ searchEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     const first = visibleCards()[0];
     if (first) activate(Number(first.dataset.tabId), Number(first.dataset.windowId));
+    else historyList.querySelector('.card')?.click();
   } else if (e.key === 'ArrowDown') {
     e.preventDefault();
     visibleCards()[0]?.focus();
@@ -708,3 +712,112 @@ chrome.sessions.onChanged.addListener(scheduleClosed);
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.closedThumbs) scheduleClosed();
 });
+
+// ---------- Closed-tab history search (90 days) ----------
+//
+// With text in the search box, closed tabs from the last 90 days that match
+// are listed under the open ones (one card per page, most recent close first).
+
+const historyEl = document.getElementById('history');
+const historyHead = document.getElementById('history-head');
+const historyList = historyEl.querySelector('.closed-cards');
+const historyMore = document.getElementById('history-more');
+const historyHint = document.getElementById('history-hint');
+const HISTORY_SHOWN = 48;
+let historyCache = null; // all records, newest first; reset when the log changes
+let historyTimer = null;
+let historyQuery = '';
+let historyUrls = []; // object URLs for thumbnails currently shown
+
+async function loadHistory() {
+  historyCache ??= (await history.allClosed()).reverse();
+  return historyCache;
+}
+
+function scheduleHistorySearch(q) {
+  if (q === historyQuery) return;
+  historyQuery = q;
+  clearTimeout(historyTimer);
+  historyTimer = setTimeout(() => searchHistory(q), 120);
+}
+
+async function searchHistory(q) {
+  for (const u of historyUrls) URL.revokeObjectURL(u);
+  historyUrls = [];
+  if (!q) {
+    historyEl.hidden = true;
+    historyList.replaceChildren();
+    return;
+  }
+  const terms = q.split(/\s+/).filter(Boolean);
+  const records = await loadHistory();
+  if (q !== historyQuery) return; // typed again meanwhile
+
+  // One result per page: the most recent close, with a count of the others.
+  const byUrl = new Map();
+  for (const r of records) {
+    const hay = `${r.title} ${r.url}`.toLowerCase();
+    if (!terms.every((t) => hay.includes(t))) continue;
+    const hit = byUrl.get(r.url);
+    if (hit) hit.times++;
+    else byUrl.set(r.url, { ...r, times: 1 });
+  }
+  const results = [...byUrl.values()];
+  historyHead.textContent = results.length
+    ? `Closed in the last ${history.RETENTION_DAYS} days · ${results.length} match${results.length === 1 ? '' : 'es'}`
+    : `No closed tabs from the last ${history.RETENTION_DAYS} days match`;
+  historyEl.hidden = false;
+  historyMore.hidden = results.length <= HISTORY_SHOWN;
+  historyMore.textContent = `Showing the ${HISTORY_SHOWN} most recent. Add more words to narrow it down.`;
+
+  historyList.replaceChildren(
+    ...results.slice(0, HISTORY_SHOWN).map((r) => {
+      const el = cardTpl.content.firstElementChild.cloneNode(true);
+      el.classList.add('closed-card');
+      el.querySelector('.close').remove();
+      el.querySelector('.select').remove();
+      el.querySelector('.title').textContent = r.title;
+      el.querySelector('.host').textContent = hostOf(r.url);
+      const when = el.querySelector('.when');
+      when.textContent = `Closed ${lastVisitedLabel(r.closedAt)}`.replace('Closed just now', 'Just closed');
+      if (r.times > 1) {
+        when.classList.add('many');
+        when.dataset.times = `· ${r.times}×`;
+      }
+      el.querySelector('.favicon').src = faviconUrl(r.url, 32);
+      el.querySelector('.big-favicon').src = faviconUrl(r.url, 64);
+      el.title = `Reopen: ${r.title}\n${r.url}`;
+      const open = () => chrome.tabs.create({ url: r.url, windowId: currentWindowId ?? undefined });
+      el.addEventListener('click', open);
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') open();
+      });
+      history.getThumb(r.id).then((blob) => {
+        if (!blob || !el.isConnected) return;
+        const u = URL.createObjectURL(blob);
+        historyUrls.push(u);
+        el.querySelector('.shot').src = u;
+        el.classList.add('has-shot');
+      });
+      return el;
+    })
+  );
+}
+
+async function updateHistoryHint() {
+  const n = await history.count().catch(() => 0);
+  historyHint.textContent = n ? `· type above to search ${n.toLocaleString()} closed tabs from the last ${history.RETENTION_DAYS} days` : '';
+}
+
+let currentWindowId = null;
+chrome.windows.getCurrent().then((w) => (currentWindowId = w.id));
+
+// The worker adds to the log shortly after Chrome's recently-closed list changes.
+chrome.sessions.onChanged.addListener(() => {
+  setTimeout(() => {
+    historyCache = null;
+    updateHistoryHint();
+    if (historyQuery) searchHistory(historyQuery);
+  }, 1500);
+});
+updateHistoryHint();
