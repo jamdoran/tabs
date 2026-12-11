@@ -105,7 +105,7 @@ function updateCard(el, tab) {
   const titleEl = el.querySelector('.title');
   if (titleEl.textContent !== title) titleEl.textContent = title;
   let host = hostOf(tab.url || tab.pendingUrl);
-  if (sortingByRecent() && tab.lastAccessed) host += ` · ${lastVisitedLabel(tab.lastAccessed)}`;
+  if (tab.lastAccessed) host += ` · ${lastVisitedLabel(tab.lastAccessed)}`;
   const hostEl = el.querySelector('.host');
   if (hostEl.textContent !== host) hostEl.textContent = host;
 
@@ -412,7 +412,7 @@ document.addEventListener('visibilitychange', async () => {
 // Refresh the "updated N min ago" tooltips occasionally.
 setInterval(() => {
   for (const [id, el] of cards) applyThumb(el, id);
-  if (sortingByRecent()) render(); // refresh the "N min ago" labels
+  render(); // refresh the "N min ago" labels
 }, 60_000);
 
 (async function init() {
