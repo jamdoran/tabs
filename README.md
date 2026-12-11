@@ -13,9 +13,10 @@ the grid and return to the tab you were on.
   finishes loading, when its window gains focus, and every 30 seconds for visible tabs
 - The grid updates live as tabs open, close, move, or change title
 - Click a card to jump to that tab; × or middle-click to close it
-- **Close duplicates**: when the same page is open more than once, a button closes the
-  extra copies, keeping the one you used most recently (pinned copies are never closed).
-  Undo brings them back
+- **Duplicates**: when the same page is open more than once, a toolbar button opens a list
+  of those pages (one row each, with a thumbnail and how many copies are open). Close
+  them from there: the copy you used most recently stays open, pinned copies are never
+  closed, and you can untick pages to skip. Undo brings them back
 - **Select several tabs**: click the round check on a card, Cmd/Ctrl-click, or Shift-click
   for a range (Cmd/Ctrl+A selects all). Then close them or move them to a new window.
   Esc clears the selection

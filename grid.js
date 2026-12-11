@@ -398,6 +398,7 @@ groupEl.addEventListener('change', () => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if (dupeDialog.open) return; // the dialog handles its own keys (Esc closes it)
   if (e.key === 'Escape') {
     e.preventDefault();
     if (selected.size) {
@@ -537,8 +538,9 @@ function dupKey(url) {
   }
 }
 
-// For each page open more than once, keep the copy used most recently (and any
-// pinned copies); return the ids of the rest.
+// Pages open more than once: [{ keep, close: [tabs], all: [tabs] }]. The copy
+// used most recently is kept, and pinned copies are never closed.
+let dupGroups = [];
 function findDuplicates(tabs) {
   const byKey = new Map();
   for (const t of tabs) {
@@ -548,23 +550,85 @@ function findDuplicates(tabs) {
     if (!byKey.has(key)) byKey.set(key, []);
     byKey.get(key).push(t);
   }
-  const close = new Set();
+  dupGroups = [];
   for (const group of byKey.values()) {
     if (group.length < 2) continue;
     const keep = group.reduce((a, b) => ((b.lastAccessed ?? 0) > (a.lastAccessed ?? 0) ? b : a));
-    for (const t of group) if (t !== keep && !t.pinned) close.add(t.id);
+    const close = group.filter((t) => t !== keep && !t.pinned);
+    if (close.length) dupGroups.push({ keep, close, all: group });
   }
-  return close;
+  return new Set(dupGroups.flatMap((g) => g.close.map((t) => t.id)));
 }
 
 function updateDedupeButton() {
   const n = dupToClose.size;
   dedupeBtn.hidden = n === 0;
-  dedupeBtn.textContent = `Close ${n} duplicate${n === 1 ? '' : 's'}`;
+  dedupeBtn.textContent = `${n} duplicate${n === 1 ? '' : 's'}`;
 }
 
-dedupeBtn.addEventListener('click', () => {
-  const ids = [...dupToClose];
+// The dialog lists each duplicated page once, with how many copies are open.
+const dupeDialog = document.getElementById('dupe-dialog');
+const dupeList = document.getElementById('dupe-list');
+const dupeTitle = document.getElementById('dupe-title');
+const dupeConfirm = document.getElementById('dupe-confirm');
+let dupeSnapshot = [];
+
+function openDupeDialog() {
+  dupeSnapshot = dupGroups.map((g) => ({ ...g, include: true }));
+  const pages = dupeSnapshot.length;
+  dupeTitle.textContent = `${pages} page${pages === 1 ? ' is' : 's are'} open more than once`;
+  dupeList.replaceChildren(
+    ...dupeSnapshot.map((g) => {
+      const t = g.keep;
+      const li = document.createElement('li');
+      li.className = 'dupe-row';
+      const shot = thumbs.get(t.id)?.dataUrl ?? g.close.map((c) => thumbs.get(c.id)?.dataUrl).find(Boolean);
+      const copies = g.all.length;
+      const pinnedKept = g.all.length - g.close.length - 1;
+      li.innerHTML = `
+        <label class="dupe-check"><input type="checkbox" checked></label>
+        <div class="dupe-thumb">${shot ? '<img class="dupe-shot" alt="">' : ''}<img class="dupe-fav" alt="" width="20" height="20"></div>
+        <div class="dupe-text">
+          <div class="dupe-name"><img class="dupe-fav-sm" alt="" width="14" height="14"><span></span></div>
+          <div class="dupe-url"></div>
+          <div class="dupe-meta"></div>
+        </div>
+        <div class="dupe-count"><b>${copies}</b> open</div>`;
+      if (shot) li.querySelector('.dupe-shot').src = shot;
+      li.querySelector('.dupe-fav').src = faviconUrl(t.url, 32);
+      li.querySelector('.dupe-fav-sm').src = faviconUrl(t.url, 32);
+      li.querySelector('.dupe-name span').textContent = t.title || t.url;
+      li.querySelector('.dupe-url').textContent = t.url;
+      li.querySelector('.dupe-meta').textContent =
+        `Closing ${g.close.length} · keeping the one used ${t.lastAccessed ? lastVisitedLabel(t.lastAccessed) : 'most recently'}` +
+        (pinnedKept > 0 ? ` · ${pinnedKept} pinned kept` : '');
+      li.querySelector('input').addEventListener('change', (e) => {
+        g.include = e.target.checked;
+        li.classList.toggle('skipped', !g.include);
+        updateDupeConfirm();
+      });
+      return li;
+    })
+  );
+  updateDupeConfirm();
+  dupeDialog.showModal();
+  dupeConfirm.focus();
+}
+
+function updateDupeConfirm() {
+  const n = dupeSnapshot.filter((g) => g.include).reduce((sum, g) => sum + g.close.length, 0);
+  dupeConfirm.textContent = n ? `Close ${n} duplicate${n === 1 ? '' : 's'}` : 'Nothing selected';
+  dupeConfirm.disabled = n === 0;
+}
+
+dedupeBtn.addEventListener('click', openDupeDialog);
+document.getElementById('dupe-cancel').addEventListener('click', () => dupeDialog.close());
+dupeDialog.addEventListener('click', (e) => {
+  if (e.target === dupeDialog) dupeDialog.close(); // click on the backdrop
+});
+dupeConfirm.addEventListener('click', () => {
+  const ids = dupeSnapshot.filter((g) => g.include).flatMap((g) => g.close.map((t) => t.id)).filter((id) => cards.has(id));
+  dupeDialog.close();
   closeTabsWithUndo(ids, `Closed ${ids.length} duplicate tab${ids.length === 1 ? '' : 's'}`);
 });
 
