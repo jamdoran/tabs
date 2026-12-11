@@ -16,11 +16,17 @@ const thumbs = new Map(); // tabId -> { dataUrl, ts, url }
 let selfTabId = null;
 
 groupEl.checked = localStorage.getItem('groupByWindow') !== 'false';
-sortEl.value = localStorage.getItem('sort') === 'recent' ? 'recent' : 'tabs';
+let sortMode = localStorage.getItem('sort') === 'recent' ? 'recent' : 'tabs';
+function syncSortButtons() {
+  for (const b of sortEl.querySelectorAll('button')) {
+    b.setAttribute('aria-checked', String(b.dataset.value === sortMode));
+  }
+}
+syncSortButtons();
 
 // Most recently used first. tab.lastAccessed is maintained by Chrome itself.
 const byRecent = (a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0);
-const sortingByRecent = () => sortEl.value === 'recent';
+const sortingByRecent = () => sortMode === 'recent';
 
 function faviconUrl(pageUrl, size = 32) {
   const u = new URL(chrome.runtime.getURL('/_favicon/'));
@@ -104,10 +110,12 @@ function updateCard(el, tab) {
   const title = tab.title || tab.url || 'Untitled';
   const titleEl = el.querySelector('.title');
   if (titleEl.textContent !== title) titleEl.textContent = title;
-  let host = hostOf(tab.url || tab.pendingUrl);
-  if (tab.lastAccessed) host += ` · ${lastVisitedLabel(tab.lastAccessed)}`;
+  const host = hostOf(tab.url || tab.pendingUrl);
   const hostEl = el.querySelector('.host');
   if (hostEl.textContent !== host) hostEl.textContent = host;
+  const when = tab.lastAccessed ? lastVisitedLabel(tab.lastAccessed) : '';
+  const whenEl = el.querySelector('.when');
+  if (whenEl.textContent !== when) whenEl.textContent = when;
 
   const fav = faviconUrl(tab.url || tab.pendingUrl, 32);
   const favEl = el.querySelector('.favicon');
@@ -342,8 +350,12 @@ function closeGrid() {
   chrome.runtime.sendMessage({ type: 'close-grid' }).catch(() => window.close());
 }
 
-sortEl.addEventListener('change', () => {
-  localStorage.setItem('sort', sortEl.value);
+sortEl.addEventListener('click', (e) => {
+  const value = e.target.closest('button')?.dataset.value;
+  if (!value || value === sortMode) return;
+  sortMode = value;
+  localStorage.setItem('sort', sortMode);
+  syncSortButtons();
   render();
 });
 
