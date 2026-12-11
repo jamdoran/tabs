@@ -190,7 +190,10 @@ async function render() {
 
   windows.forEach((win, i) => {
     const tabs = win.tabs.filter((t) => t.id !== selfTabId && !(t.url || '').startsWith(GRID_URL));
+    // Recent: most recently used first. Tab order: rightmost tab first, reading
+    // leftwards along the tab strip (newly opened tabs usually land on the right).
     if (recent) tabs.sort(byRecent);
+    else tabs.reverse();
     total += tabs.length;
     const cardEls = tabs.map((tab) => {
       seen.add(tab.id);
