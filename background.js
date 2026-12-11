@@ -287,7 +287,73 @@ function queueToggle(tab) {
   return toggleChain;
 }
 
-chrome.action.onClicked.addListener((tab) => queueToggle(tab));
+chrome.action.onClicked.addListener((tab) => {
+  animateIcon(tab?.url?.startsWith(GRID_URL) ? -1 : 1);
+  queueToggle(tab);
+});
+
+// ---------- Toolbar icon animation ----------
+//
+// Redraws the icon (same design as icons/*.png) frame by frame with
+// chrome.action.setIcon: the 2x2 tiles spin a quarter turn and pulse inward.
+// direction 1 = clockwise (opening), -1 = anticlockwise (closing).
+
+const ICON_BG = '#2f6feb';
+const ICON_TILE = '#ffffff';
+const ANIM_MS = 360;
+const ANIM_FRAMES = 14;
+const STATIC_ICON = { 16: 'icons/icon16.png', 32: 'icons/icon32.png' };
+let animToken = 0;
+
+function drawIconFrame(size, p, direction) {
+  const canvas = new OffscreenCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  const s = size;
+
+  ctx.fillStyle = ICON_BG;
+  ctx.beginPath();
+  ctx.roundRect(0, 0, s, s, s * 0.22);
+  ctx.fill();
+
+  // Ease-in-out spin, with tiles shrinking towards the middle of the motion.
+  const eased = p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2;
+  const pulse = 1 - 0.3 * Math.sin(Math.PI * p);
+  const pad = s * 0.2;
+  const gap = s * 0.08;
+  const tile = (s - 2 * pad - gap) / 2;
+
+  ctx.save();
+  ctx.translate(s / 2, s / 2);
+  ctx.rotate(direction * eased * (Math.PI / 2));
+  ctx.fillStyle = ICON_TILE;
+  for (const [cx, cy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const center = (tile + gap) / 2;
+    const t = tile * pulse;
+    ctx.beginPath();
+    ctx.roundRect(cx * center - t / 2, cy * center - t / 2, t, t, t * 0.22);
+    ctx.fill();
+  }
+  ctx.restore();
+  return ctx.getImageData(0, 0, s, s);
+}
+
+async function animateIcon(direction) {
+  const token = ++animToken;
+  try {
+    for (let i = 1; i <= ANIM_FRAMES; i++) {
+      if (token !== animToken) return; // a newer click took over
+      const p = i / ANIM_FRAMES;
+      await chrome.action.setIcon({
+        imageData: { 16: drawIconFrame(16, p, direction), 32: drawIconFrame(32, p, direction) },
+      });
+      await sleep(ANIM_MS / ANIM_FRAMES);
+    }
+  } catch (e) {
+    console.debug('Icon animation skipped', e);
+  } finally {
+    if (token === animToken) chrome.action.setIcon({ path: STATIC_ICON }).catch(() => {});
+  }
+}
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   if (!bulkCapturing) enqueueCapture(tabId, { delay: 300 });
