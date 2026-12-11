@@ -2,6 +2,7 @@
 // tab events and the thumbnails stored by the service worker.
 
 import * as history from './history.js';
+import * as groups from './groups.js';
 
 const gridEl = document.getElementById('grid');
 const countEl = document.getElementById('count');
@@ -18,12 +19,14 @@ const cards = new Map(); // tabId -> card element
 const thumbs = new Map(); // tabId -> { dataUrl, ts, url }
 const selected = new Set(); // tabIds picked for bulk actions
 let closedThumbs = []; // [{ url, dataUrl, ts }] saved when tabs close
+let groupsCache = []; // see groups.js
+let groupsByPage = new Map(); // pageKey -> [group]
 let dupToClose = new Set(); // tabIds that "Close duplicates" would close
 let lastClicked = null; // anchor for Shift-click range selection
 let selfTabId = null;
 
 groupEl.checked = localStorage.getItem('groupByWindow') !== 'false';
-let sortMode = localStorage.getItem('sort') === 'recent' ? 'recent' : 'tabs';
+let sortMode = ['recent', 'groups'].includes(localStorage.getItem('sort')) ? localStorage.getItem('sort') : 'tabs';
 function syncSortButtons() {
   for (const b of sortEl.querySelectorAll('button')) {
     b.setAttribute('aria-checked', String(b.dataset.value === sortMode));
@@ -112,6 +115,17 @@ function createCard(tab) {
     e.stopPropagation();
     closeTab(Number(el.dataset.tabId));
   });
+  // Drag a card (or the whole selection, if it's selected) to the drop zone.
+  el.draggable = true;
+  el.addEventListener('dragstart', (e) => {
+    const id = Number(el.dataset.tabId);
+    const ids = selected.has(id) ? selectedInOrder() : [id];
+    e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
+    e.dataTransfer.effectAllowed = 'copy';
+    e.dataTransfer.setDragImage(dragImage(ids), 70, 44);
+    document.body.classList.add('dragging-tabs');
+  });
+  el.addEventListener('dragend', () => document.body.classList.remove('dragging-tabs', 'over-dropzone'));
   cards.set(tab.id, el);
   return el;
 }
@@ -160,6 +174,17 @@ function updateCard(el, tab) {
     );
   }
 
+  const inGroups = groupsByPage.get(groups.pageKey(tab.url || tab.pendingUrl || '')) ?? [];
+  const dots = el.querySelector('.gdots');
+  const dotsKey = inGroups.map((g) => g.id + g.color).join('|');
+  if (dots.dataset.key !== dotsKey) {
+    dots.dataset.key = dotsKey;
+    dots.title = inGroups.length ? `In ${inGroups.map((g) => g.name).join(', ')}` : '';
+    dots.replaceChildren(
+      ...inGroups.slice(0, 4).map((g) => Object.assign(document.createElement('i'), { style: `--g:${g.color}` }))
+    );
+  }
+
   applyThumb(el, tab.id);
 }
 
@@ -192,6 +217,8 @@ function scheduleRender() {
 }
 
 async function render() {
+  document.body.classList.toggle('groups-view', sortMode === 'groups');
+  if (sortMode === 'groups') return renderGroupsView();
   const [windows, current] = await Promise.all([
     chrome.windows.getAll({ populate: true, windowTypes: ['normal'] }),
     chrome.windows.getCurrent(),
@@ -262,6 +289,7 @@ async function render() {
 
 function applyFilter() {
   const q = searchEl.value.trim().toLowerCase();
+  if (sortMode === 'groups') return filterGroupsView(q);
   const terms = q.split(/\s+/).filter(Boolean);
   let visible = 0;
   for (const el of cards.values()) {
@@ -304,7 +332,7 @@ async function closeTab(tabId) {
 }
 
 function visibleCards() {
-  return [...gridEl.querySelectorAll('.card')].filter((c) => !c.hidden);
+  return [...gridEl.querySelectorAll('.card')].filter((c) => !c.hidden && (sortMode !== 'groups' || c.classList.contains('member-card')));
 }
 
 function nextVisible(el, dir) {
@@ -389,6 +417,7 @@ sortEl.addEventListener('click', (e) => {
   sortMode = value;
   localStorage.setItem('sort', sortMode);
   syncSortButtons();
+  clearSelection();
   render();
 });
 
@@ -398,7 +427,7 @@ groupEl.addEventListener('change', () => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (dupeDialog.open) return; // the dialog handles its own keys (Esc closes it)
+  if (dupeDialog.open || groupDialog.open) return; // dialogs handle their own keys (Esc closes them)
   if (e.key === 'Escape') {
     e.preventDefault();
     if (selected.size) {
@@ -471,7 +500,7 @@ setInterval(() => {
 
 (async function init() {
   selfTabId = (await chrome.tabs.getCurrent())?.id ?? null;
-  await loadThumbs();
+  await Promise.all([loadThumbs(), loadGroups()]);
   await render();
   renderClosed();
 })();
@@ -655,6 +684,7 @@ function selectRange(fromId, toId) {
 }
 
 function selectAllVisible() {
+  if (sortMode === 'groups') return;
   for (const c of visibleCards()) selected.add(Number(c.dataset.tabId));
   syncSelection();
 }
@@ -885,3 +915,360 @@ chrome.sessions.onChanged.addListener(() => {
   }, 1500);
 });
 updateHistoryHint();
+
+// ---------- Groups ----------
+//
+// Drag tab cards onto the drop zone → pick a group (10 most recently used,
+// search for the rest, or type a new name) → the pages are added to it.
+// A page can be in any number of groups. The "Groups" view lists them.
+
+const DRAG_TYPE = 'application/x-tabgrid-tabs';
+const RECENT_GROUPS = 10;
+const dropzone = document.getElementById('dropzone');
+const groupDialog = document.getElementById('group-dialog');
+const groupSearch = document.getElementById('group-search');
+const groupOptions = document.getElementById('group-options');
+const groupOptionsLabel = document.getElementById('group-options-label');
+let pendingTabIds = [];
+let optionIndex = 0;
+
+async function loadGroups() {
+  groupsCache = await groups.all();
+  groupsByPage = new Map();
+  for (const g of groupsCache) {
+    for (const m of g.members) {
+      const key = groups.pageKey(m.url);
+      if (!groupsByPage.has(key)) groupsByPage.set(key, []);
+      groupsByPage.get(key).push(g);
+    }
+  }
+}
+
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'local' || !changes.groups) return;
+  await loadGroups();
+  scheduleRender();
+});
+
+// --- Dragging ---
+
+// A little stack of the dragged cards with a count, used as the drag image.
+function dragImage(ids) {
+  document.getElementById('drag-ghost')?.remove();
+  const ghost = document.createElement('div');
+  ghost.id = 'drag-ghost';
+  ghost.className = 'drag-ghost';
+  ids.slice(0, 3).reverse().forEach((id, i, arr) => {
+    const layer = document.createElement('div');
+    layer.className = 'ghost-layer';
+    const shot = thumbs.get(id)?.dataUrl;
+    if (shot) layer.style.backgroundImage = `url("${shot}")`;
+    layer.style.transform = `rotate(${(arr.length - 1 - i) * -5}deg)`;
+    ghost.append(layer);
+  });
+  if (ids.length > 1) ghost.append(Object.assign(document.createElement('span'), { className: 'ghost-count', textContent: ids.length }));
+  document.body.append(ghost);
+  return ghost;
+}
+
+dropzone.addEventListener('dragenter', (e) => {
+  if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+  e.preventDefault();
+  document.body.classList.add('over-dropzone');
+});
+dropzone.addEventListener('dragover', (e) => {
+  if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+});
+dropzone.addEventListener('dragleave', (e) => {
+  if (!dropzone.contains(e.relatedTarget)) document.body.classList.remove('over-dropzone');
+});
+dropzone.addEventListener('drop', (e) => {
+  e.preventDefault();
+  document.body.classList.remove('dragging-tabs', 'over-dropzone');
+  const ids = JSON.parse(e.dataTransfer.getData(DRAG_TYPE) || '[]').filter((id) => cards.has(id));
+  if (ids.length) openGroupDialog(ids);
+});
+// Clicking the zone explains it (or groups the current selection).
+dropzone.addEventListener('click', () => {
+  if (selected.size) openGroupDialog(selectedInOrder());
+  else toast('Drag one or more tab cards onto “Add to group”. Tip: select several first.');
+});
+
+// --- Picker dialog ---
+
+function openGroupDialog(tabIds) {
+  pendingTabIds = tabIds;
+  const n = tabIds.length;
+  document.getElementById('group-dialog-title').textContent = `Add ${n} tab${n === 1 ? '' : 's'} to a group`;
+  const preview = document.getElementById('group-dialog-preview');
+  preview.replaceChildren(
+    ...tabIds.slice(0, 6).map((id) => {
+      const tab = cards.get(id)?._tab;
+      const chip = document.createElement('span');
+      chip.className = 'gd-chip';
+      chip.innerHTML = '<img alt="" width="14" height="14"><span></span>';
+      chip.querySelector('img').src = faviconUrl(tab?.url, 32);
+      chip.querySelector('span').textContent = tab?.title || tab?.url || 'Tab';
+      return chip;
+    }),
+    ...(n > 6 ? [Object.assign(document.createElement('span'), { className: 'gd-more', textContent: `+${n - 6} more` })] : [])
+  );
+  groupSearch.value = '';
+  renderGroupOptions();
+  groupDialog.showModal();
+  groupSearch.focus();
+}
+
+function renderGroupOptions() {
+  const q = groupSearch.value.trim();
+  const ql = q.toLowerCase();
+  const sorted = [...groupsCache].sort(groups.byRecentUse);
+  const matches = ql ? sorted.filter((g) => g.name.toLowerCase().includes(ql)) : sorted.slice(0, RECENT_GROUPS);
+  const exact = sorted.some((g) => g.name.toLowerCase() === ql);
+  const pendingKeys = pendingTabIds.map((id) => groups.pageKey(cards.get(id)?._tab?.url || ''));
+
+  groupOptionsLabel.textContent = ql
+    ? `${matches.length} group${matches.length === 1 ? '' : 's'} matching “${q}”`
+    : sorted.length > RECENT_GROUPS
+      ? `Recently used · ${RECENT_GROUPS} of ${sorted.length} (search to see the rest)`
+      : sorted.length ? 'Recently used' : 'No groups yet: name your first one above';
+
+  const rows = [];
+  if (q && !exact) rows.push({ create: q });
+  for (const g of matches) rows.push({ group: g });
+  if (!q && !sorted.length) rows.push({ create: '' });
+
+  groupOptions.replaceChildren(
+    ...rows.map((row, i) => {
+      const li = document.createElement('li');
+      li.className = 'gd-option';
+      li.setAttribute('role', 'option');
+      if (row.create !== undefined) {
+        li.classList.add('gd-create');
+        li.innerHTML = '<span class="gd-plus">+</span><span class="gd-name"></span>';
+        li.querySelector('.gd-name').textContent = row.create ? `Create “${row.create}”` : 'Type a name above to create a group';
+      } else {
+        const g = row.group;
+        const memberKeys = new Set(g.members.map((m) => groups.pageKey(m.url)));
+        const allIn = pendingKeys.length && pendingKeys.every((k) => memberKeys.has(k));
+        li.style.setProperty('--g', g.color);
+        li.innerHTML = `
+          <span class="gd-dot"></span>
+          <span class="gd-body"><span class="gd-name"></span><span class="gd-meta"></span></span>
+          <span class="gd-thumbs"></span>`;
+        li.querySelector('.gd-name').textContent = g.name;
+        li.querySelector('.gd-meta').textContent =
+          `${g.members.length} page${g.members.length === 1 ? '' : 's'} · used ${lastVisitedLabel(g.lastUsed)}` + (allIn ? ' · already added' : '');
+        li.querySelector('.gd-thumbs').append(
+          ...g.members.slice(0, 3).map((m) => {
+            const t = document.createElement('i');
+            if (m.thumb) t.style.backgroundImage = `url("${m.thumb}")`;
+            return t;
+          })
+        );
+      }
+      li.addEventListener('mousemove', () => setOptionIndex(i));
+      li.addEventListener('click', () => chooseOption(row));
+      li._row = row;
+      return li;
+    })
+  );
+  setOptionIndex(0);
+}
+
+function setOptionIndex(i) {
+  const items = [...groupOptions.children];
+  optionIndex = Math.max(0, Math.min(i, items.length - 1));
+  items.forEach((li, k) => li.classList.toggle('active', k === optionIndex));
+  items[optionIndex]?.scrollIntoView({ block: 'nearest' });
+}
+
+groupSearch.addEventListener('input', renderGroupOptions);
+groupSearch.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') (e.preventDefault(), setOptionIndex(optionIndex + 1));
+  else if (e.key === 'ArrowUp') (e.preventDefault(), setOptionIndex(optionIndex - 1));
+  else if (e.key === 'Enter') {
+    e.preventDefault();
+    const row = groupOptions.children[optionIndex]?._row;
+    if (row) chooseOption(row);
+  }
+});
+document.getElementById('group-cancel').addEventListener('click', () => groupDialog.close());
+groupDialog.addEventListener('click', (e) => {
+  if (e.target === groupDialog) groupDialog.close();
+});
+
+async function chooseOption(row) {
+  if (row.create === '') return groupSearch.focus();
+  const group = row.create !== undefined ? await groups.create(row.create) : row.group;
+  const pages = await Promise.all(
+    pendingTabIds.map(async (id) => {
+      const tab = cards.get(id)?._tab;
+      if (!tab?.url) return null;
+      const shot = thumbs.get(id)?.dataUrl;
+      return { url: tab.url, title: tab.title, thumb: shot ? await shrinkDataUrl(shot, 320) : undefined };
+    })
+  );
+  const { added, already } = await groups.addMembers(group.id, pages.filter(Boolean));
+  groupDialog.close();
+  clearSelection();
+  const msg = added
+    ? `Added ${added} tab${added === 1 ? '' : 's'} to ${group.name}` + (already ? ` (${already} already there)` : '')
+    : `Already in ${group.name}`;
+  toast(msg, { label: 'View', run: () => showGroupsView(group.id) });
+}
+
+// Smaller copy of a thumbnail to keep in the group.
+async function shrinkDataUrl(dataUrl, width) {
+  const img = new Image();
+  img.src = dataUrl;
+  await img.decode();
+  const scale = Math.min(1, width / img.naturalWidth);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.7);
+}
+
+// --- Groups view ---
+
+function showGroupsView(focusId) {
+  sortMode = 'groups';
+  localStorage.setItem('sort', sortMode);
+  syncSortButtons();
+  render().then(() => {
+    if (focusId) gridEl.querySelector(`[data-group-id="${focusId}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  });
+}
+
+async function renderGroupsView() {
+  clearSelection();
+  const openTabs = (await chrome.tabs.query({})).filter((t) => !(t.url || '').startsWith(GRID_URL));
+  const openByKey = new Map(openTabs.map((t) => [groups.pageKey(t.url), t]));
+  const sorted = [...groupsCache].sort(groups.byRecentUse);
+  countEl.textContent = `${sorted.length} group${sorted.length === 1 ? '' : 's'}`;
+
+  if (!sorted.length) {
+    const empty = document.createElement('div');
+    empty.className = 'groups-empty';
+    empty.innerHTML = `${dropzone.querySelector('svg').outerHTML}
+      <h3>No groups yet</h3>
+      <p>Switch to <b>Tab order</b> or <b>Recent</b>, then drag tab cards onto <b>Add to group</b> in the corner.
+      Select several first to add them together. A tab can be in as many groups as you like.</p>`;
+    gridEl.replaceChildren(empty);
+    return;
+  }
+
+  gridEl.replaceChildren(
+    ...sorted.map((g) => {
+      const section = document.createElement('section');
+      section.className = 'group-section';
+      section.dataset.groupId = g.id;
+      section.style.setProperty('--g', g.color);
+      const openCount = g.members.filter((m) => openByKey.has(groups.pageKey(m.url))).length;
+      section.innerHTML = `
+        <div class="group-head">
+          <span class="g-dot"></span>
+          <h3 class="g-name" title="Click to rename" spellcheck="false"></h3>
+          <span class="g-meta"></span>
+          <div class="g-actions">
+            <button type="button" data-act="open-all">Open all</button>
+            <button type="button" data-act="delete">Delete group</button>
+          </div>
+        </div>
+        <div class="cards"></div>`;
+      const nameEl = section.querySelector('.g-name');
+      nameEl.textContent = g.name;
+      section.querySelector('.g-meta').textContent =
+        `${g.members.length} page${g.members.length === 1 ? '' : 's'} · ${openCount} open · used ${lastVisitedLabel(g.lastUsed)}`;
+      section.dataset.search = g.name.toLowerCase();
+
+      // Rename in place.
+      nameEl.addEventListener('click', () => {
+        nameEl.contentEditable = 'plaintext-only';
+        nameEl.focus();
+        document.getSelection().selectAllChildren(nameEl);
+      });
+      nameEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') (e.preventDefault(), nameEl.blur());
+        if (e.key === 'Escape') (e.stopPropagation(), (nameEl.textContent = g.name), nameEl.blur());
+      });
+      nameEl.addEventListener('blur', () => {
+        nameEl.contentEditable = 'false';
+        if (nameEl.textContent.trim() && nameEl.textContent.trim() !== g.name) groups.rename(g.id, nameEl.textContent);
+        else nameEl.textContent = g.name;
+      });
+
+      section.querySelector('[data-act="open-all"]').addEventListener('click', async () => {
+        const closed = g.members.filter((m) => !openByKey.has(groups.pageKey(m.url)));
+        for (const m of closed) await chrome.tabs.create({ url: m.url, active: false, windowId: currentWindowId ?? undefined });
+        groups.touch(g.id);
+        toast(closed.length ? `Opened ${closed.length} tab${closed.length === 1 ? '' : 's'} from ${g.name}` : `All of ${g.name} is already open`);
+      });
+      section.querySelector('[data-act="delete"]').addEventListener('click', async () => {
+        const removed = await groups.remove(g.id);
+        toast(`Deleted ${g.name} (tabs stay open)`, { label: 'Undo', run: () => groups.restore(removed) });
+      });
+
+      section.querySelector('.cards').append(...g.members.map((m) => memberCard(g, m, openByKey.get(groups.pageKey(m.url)))));
+      return section;
+    })
+  );
+  filterGroupsView(searchEl.value.trim().toLowerCase());
+}
+
+function memberCard(g, m, openTab) {
+  const el = cardTpl.content.firstElementChild.cloneNode(true);
+  el.classList.add('member-card');
+  el.classList.toggle('is-open', !!openTab);
+  el.querySelector('.select').remove();
+  el.querySelector('.title').textContent = openTab?.title || m.title;
+  el.querySelector('.host').textContent = hostOf(m.url);
+  el.querySelector('.when').textContent = openTab ? 'Open' : `Added ${lastVisitedLabel(m.addedAt)}`;
+  el.querySelector('.favicon').src = faviconUrl(m.url, 32);
+  el.querySelector('.big-favicon').src = faviconUrl(m.url, 64);
+  const shot = (openTab && thumbs.get(openTab.id)?.dataUrl) || m.thumb;
+  if (shot) {
+    el.querySelector('.shot').src = shot;
+    el.classList.add('has-shot');
+  }
+  const others = (groupsByPage.get(groups.pageKey(m.url)) ?? []).filter((x) => x.id !== g.id);
+  const dots = el.querySelector('.gdots');
+  dots.title = others.length ? `Also in ${others.map((x) => x.name).join(', ')}` : '';
+  dots.append(...others.slice(0, 4).map((x) => Object.assign(document.createElement('i'), { style: `--g:${x.color}` })));
+  el.dataset.search = `${m.title} ${m.url}`.toLowerCase();
+  el.title = openTab ? `Switch to: ${openTab.title}` : `Open: ${m.title}\n${m.url}`;
+  const close = el.querySelector('.close');
+  close.title = close.ariaLabel = `Remove from ${g.name}`;
+  close.addEventListener('click', (e) => {
+    e.stopPropagation();
+    groups.removeMember(g.id, m.url);
+    toast(`Removed from ${g.name}`, { label: 'Undo', run: () => groups.addMembers(g.id, [m]) });
+  });
+  const open = () => {
+    groups.touch(g.id);
+    if (openTab) activate(openTab.id, openTab.windowId);
+    else chrome.tabs.create({ url: m.url, windowId: currentWindowId ?? undefined });
+  };
+  el.addEventListener('click', open);
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') open();
+  });
+  return el;
+}
+
+function filterGroupsView(q) {
+  const terms = q.split(/\s+/).filter(Boolean);
+  for (const section of gridEl.querySelectorAll('.group-section')) {
+    const nameHit = terms.length && terms.every((t) => section.dataset.search.includes(t));
+    let any = false;
+    for (const el of section.querySelectorAll('.member-card')) {
+      el.hidden = !nameHit && !terms.every((t) => el.dataset.search.includes(t));
+      any ||= !el.hidden;
+    }
+    section.hidden = !any && !nameHit && terms.length > 0;
+  }
+}
