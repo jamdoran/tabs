@@ -26,6 +26,7 @@ let lastClicked = null; // anchor for Shift-click range selection
 let selfTabId = null;
 
 groupEl.checked = localStorage.getItem('groupByWindow') !== 'false';
+let openFolderId = null; // the group open in the Groups view, if any
 let sortMode = ['recent', 'groups'].includes(localStorage.getItem('sort')) ? localStorage.getItem('sort') : 'tabs';
 function syncSortButtons() {
   for (const b of sortEl.querySelectorAll('button')) {
@@ -413,8 +414,10 @@ function closeGrid() {
 
 sortEl.addEventListener('click', (e) => {
   const value = e.target.closest('button')?.dataset.value;
+  if (value === 'groups' && sortMode === 'groups' && openFolderId) return closeFolder();
   if (!value || value === sortMode) return;
   sortMode = value;
+  openFolderId = null;
   localStorage.setItem('sort', sortMode);
   syncSortButtons();
   clearSelection();
@@ -436,6 +439,8 @@ document.addEventListener('keydown', (e) => {
       searchEl.value = '';
       applyFilter();
       searchEl.focus();
+    } else if (sortMode === 'groups' && openFolderId) {
+      closeFolder();
     } else {
       closeGrid();
     }
@@ -1137,15 +1142,25 @@ async function shrinkDataUrl(dataUrl, width) {
   return canvas.toDataURL('image/jpeg', 0.7);
 }
 
-// --- Groups view ---
+// --- Groups view: a grid of folders; open one to see its pages ---
 
-function showGroupsView(focusId) {
+function showGroupsView(folderId = null) {
   sortMode = 'groups';
   localStorage.setItem('sort', sortMode);
   syncSortButtons();
-  render().then(() => {
-    if (focusId) gridEl.querySelector(`[data-group-id="${focusId}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  });
+  openFolderId = folderId;
+  render().then(() => scrollTo({ top: 0 }));
+}
+
+function openFolder(id) {
+  openFolderId = id;
+  render().then(() => scrollTo({ top: 0 }));
+}
+
+function closeFolder() {
+  const from = openFolderId;
+  openFolderId = null;
+  render().then(() => gridEl.querySelector(`.folder[data-group-id="${from}"]`)?.focus());
 }
 
 async function renderGroupsView() {
@@ -1153,75 +1168,131 @@ async function renderGroupsView() {
   const openTabs = (await chrome.tabs.query({})).filter((t) => !(t.url || '').startsWith(GRID_URL));
   const openByKey = new Map(openTabs.map((t) => [groups.pageKey(t.url), t]));
   const sorted = [...groupsCache].sort(groups.byRecentUse);
-  countEl.textContent = `${sorted.length} group${sorted.length === 1 ? '' : 's'}`;
+  if (openFolderId && !groupsCache.some((g) => g.id === openFolderId)) openFolderId = null;
+  document.body.classList.toggle('in-folder', !!openFolderId);
 
-  if (!sorted.length) {
-    const empty = document.createElement('div');
-    empty.className = 'groups-empty';
-    empty.innerHTML = `${dropzone.querySelector('svg').outerHTML}
-      <h3>No groups yet</h3>
-      <p>Switch to <b>Tab order</b> or <b>Recent</b>, then drag tab cards onto <b>Add to group</b> in the toolbar.
-      Select several first to add them together. A tab can be in as many groups as you like.</p>`;
-    gridEl.replaceChildren(empty);
-    return;
+  if (openFolderId) {
+    renderFolder(groupsCache.find((g) => g.id === openFolderId), openByKey);
+  } else {
+    countEl.textContent = `${sorted.length} group${sorted.length === 1 ? '' : 's'}`;
+    if (!sorted.length) {
+      const empty = document.createElement('div');
+      empty.className = 'groups-empty';
+      empty.innerHTML = `${dropzone.querySelector('svg').outerHTML}
+        <h3>No groups yet</h3>
+        <p>Switch to <b>Tab order</b> or <b>Recent</b>, then drag tab cards onto <b>Add to group</b> in the toolbar.
+        Select several first to add them together. A tab can be in as many groups as you like.</p>`;
+      gridEl.replaceChildren(empty);
+      return;
+    }
+    const wrap = document.createElement('div');
+    wrap.className = 'folders';
+    wrap.append(...sorted.map((g) => folderTile(g, openByKey)));
+    gridEl.replaceChildren(wrap);
   }
+  filterGroupsView(searchEl.value.trim().toLowerCase());
+}
 
-  gridEl.replaceChildren(
-    ...sorted.map((g) => {
-      const section = document.createElement('section');
-      section.className = 'group-section';
-      section.dataset.groupId = g.id;
-      section.style.setProperty('--g', g.color);
-      const openCount = g.members.filter((m) => openByKey.has(groups.pageKey(m.url))).length;
-      section.innerHTML = `
-        <div class="group-head">
-          <span class="g-dot"></span>
-          <h3 class="g-name" title="Click to rename" spellcheck="false"></h3>
-          <span class="g-meta"></span>
-          <div class="g-actions">
-            <button type="button" data-act="open-all">Open all</button>
-            <button type="button" data-act="delete">Delete group</button>
-          </div>
-        </div>
-        <div class="cards"></div>`;
-      const nameEl = section.querySelector('.g-name');
-      nameEl.textContent = g.name;
-      section.querySelector('.g-meta').textContent =
-        `${g.members.length} page${g.members.length === 1 ? '' : 's'} · ${openCount} open · used ${lastVisitedLabel(g.lastUsed)}`;
-      section.dataset.search = g.name.toLowerCase();
+const byAddedDesc = (a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0);
 
-      // Rename in place.
-      nameEl.addEventListener('click', () => {
-        nameEl.contentEditable = 'plaintext-only';
-        nameEl.focus();
-        document.getSelection().selectAllChildren(nameEl);
-      });
-      nameEl.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') (e.preventDefault(), nameEl.blur());
-        if (e.key === 'Escape') (e.stopPropagation(), (nameEl.textContent = g.name), nameEl.blur());
-      });
-      nameEl.addEventListener('blur', () => {
-        nameEl.contentEditable = 'false';
-        if (nameEl.textContent.trim() && nameEl.textContent.trim() !== g.name) groups.rename(g.id, nameEl.textContent);
-        else nameEl.textContent = g.name;
-      });
-
-      section.querySelector('[data-act="open-all"]').addEventListener('click', async () => {
-        const closed = g.members.filter((m) => !openByKey.has(groups.pageKey(m.url)));
-        for (const m of closed) await chrome.tabs.create({ url: m.url, active: false, windowId: currentWindowId ?? undefined });
-        groups.touch(g.id);
-        toast(closed.length ? `Opened ${closed.length} tab${closed.length === 1 ? '' : 's'} from ${g.name}` : `All of ${g.name} is already open`);
-      });
-      section.querySelector('[data-act="delete"]').addEventListener('click', async () => {
-        const removed = await groups.remove(g.id);
-        toast(`Deleted ${g.name} (tabs stay open)`, { label: 'Undo', run: () => groups.restore(removed) });
-      });
-
-      section.querySelector('.cards').append(...g.members.map((m) => memberCard(g, m, openByKey.get(groups.pageKey(m.url)))));
-      return section;
+function folderTile(g, openByKey) {
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.className = 'folder';
+  el.dataset.groupId = g.id;
+  el.style.setProperty('--g', g.color);
+  const members = [...g.members].sort(byAddedDesc);
+  const openCount = members.filter((m) => openByKey.has(groups.pageKey(m.url))).length;
+  el.innerHTML = `
+    <span class="f-back"></span>
+    <span class="f-papers"></span>
+    <span class="f-front">
+      <span class="f-name"></span>
+      <span class="f-meta"></span>
+    </span>
+    <span class="f-match" hidden></span>`;
+  // Up to three of the newest pages peek out of the folder.
+  el.querySelector('.f-papers').append(
+    ...members.slice(0, 3).reverse().map((m) => {
+      const p = document.createElement('span');
+      p.className = 'f-paper';
+      const openTab = openByKey.get(groups.pageKey(m.url));
+      const shot = (openTab && thumbs.get(openTab.id)?.dataUrl) || m.thumb;
+      if (shot) p.style.backgroundImage = `url("${shot}")`;
+      else p.append(Object.assign(document.createElement('img'), { src: faviconUrl(m.url, 32), alt: '' }));
+      return p;
     })
   );
-  filterGroupsView(searchEl.value.trim().toLowerCase());
+  el.querySelector('.f-name').textContent = g.name;
+  el.querySelector('.f-meta').textContent = members.length
+    ? `${members.length} page${members.length === 1 ? '' : 's'}${openCount ? ` · ${openCount} open` : ''}`
+    : 'Empty';
+  el.title = `${g.name}\nUsed ${lastVisitedLabel(g.lastUsed)}`;
+  el.dataset.search = g.name.toLowerCase();
+  el._members = members.map((m) => `${m.title} ${m.url}`.toLowerCase());
+  el.addEventListener('click', () => openFolder(g.id));
+  return el;
+}
+
+function renderFolder(g, openByKey) {
+  const members = [...g.members].sort(byAddedDesc);
+  const openCount = members.filter((m) => openByKey.has(groups.pageKey(m.url))).length;
+  countEl.textContent = `${members.length} page${members.length === 1 ? '' : 's'}`;
+  const section = document.createElement('section');
+  section.className = 'group-section';
+  section.dataset.groupId = g.id;
+  section.style.setProperty('--g', g.color);
+  section.innerHTML = `
+    <div class="group-head">
+      <button type="button" class="g-back" title="All groups (Esc)">‹ Groups</button>
+      <span class="g-crumb">/</span>
+      <span class="g-dot"></span>
+      <h3 class="g-name" title="Click to rename" spellcheck="false"></h3>
+      <span class="g-meta"></span>
+      <div class="g-actions">
+        <button type="button" data-act="open-all">Open all</button>
+        <button type="button" data-act="delete">Delete group</button>
+      </div>
+    </div>
+    <div class="cards"></div>`;
+  section.querySelector('.g-back').addEventListener('click', closeFolder);
+  const nameEl = section.querySelector('.g-name');
+  nameEl.textContent = g.name;
+  section.querySelector('.g-meta').textContent =
+    `${members.length} page${members.length === 1 ? '' : 's'} · ${openCount} open · newest first`;
+
+  // Rename in place.
+  nameEl.addEventListener('click', () => {
+    nameEl.contentEditable = 'plaintext-only';
+    nameEl.focus();
+    document.getSelection().selectAllChildren(nameEl);
+  });
+  nameEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') (e.preventDefault(), nameEl.blur());
+    if (e.key === 'Escape') (e.stopPropagation(), (nameEl.textContent = g.name), nameEl.blur());
+  });
+  nameEl.addEventListener('blur', () => {
+    nameEl.contentEditable = 'false';
+    if (nameEl.textContent.trim() && nameEl.textContent.trim() !== g.name) groups.rename(g.id, nameEl.textContent);
+    else nameEl.textContent = g.name;
+  });
+
+  section.querySelector('[data-act="open-all"]').addEventListener('click', async () => {
+    const closed = members.filter((m) => !openByKey.has(groups.pageKey(m.url)));
+    for (const m of closed) await chrome.tabs.create({ url: m.url, active: false, windowId: currentWindowId ?? undefined });
+    groups.touch(g.id);
+    toast(closed.length ? `Opened ${closed.length} tab${closed.length === 1 ? '' : 's'} from ${g.name}` : `All of ${g.name} is already open`);
+  });
+  section.querySelector('[data-act="delete"]').addEventListener('click', async () => {
+    const removed = await groups.remove(g.id);
+    openFolderId = null;
+    toast(`Deleted ${g.name} (tabs stay open)`, { label: 'Undo', run: () => groups.restore(removed) });
+  });
+
+  const cardsEl = section.querySelector('.cards');
+  if (members.length) cardsEl.append(...members.map((m) => memberCard(g, m, openByKey.get(groups.pageKey(m.url)))));
+  else cardsEl.innerHTML = '<p class="folder-empty">This group is empty. Drag tab cards onto <b>Add to group</b> to fill it.</p>';
+  gridEl.replaceChildren(section);
 }
 
 function memberCard(g, m, openTab) {
@@ -1266,13 +1337,15 @@ function memberCard(g, m, openTab) {
 
 function filterGroupsView(q) {
   const terms = q.split(/\s+/).filter(Boolean);
-  for (const section of gridEl.querySelectorAll('.group-section')) {
-    const nameHit = terms.length && terms.every((t) => section.dataset.search.includes(t));
-    let any = false;
-    for (const el of section.querySelectorAll('.member-card')) {
-      el.hidden = !nameHit && !terms.every((t) => el.dataset.search.includes(t));
-      any ||= !el.hidden;
-    }
-    section.hidden = !any && !nameHit && terms.length > 0;
+  // Folder grid: match on the group name or any page in it.
+  for (const f of gridEl.querySelectorAll('.folder')) {
+    const nameHit = terms.every((t) => f.dataset.search.includes(t));
+    const hits = terms.length ? f._members.filter((s) => terms.every((t) => s.includes(t))).length : 0;
+    f.hidden = !nameHit && !hits;
+    const badge = f.querySelector('.f-match');
+    badge.hidden = !hits;
+    badge.textContent = `${hits} match${hits === 1 ? '' : 'es'}`;
   }
+  // Open folder: filter its pages.
+  for (const el of gridEl.querySelectorAll('.member-card')) el.hidden = !terms.every((t) => el.dataset.search.includes(t));
 }

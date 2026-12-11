@@ -28,9 +28,11 @@ the grid and return to the tab you were on.
 - **Groups**: drag one or more cards onto the **Add to group** button in the toolbar to
   pick a group. The picker shows your 10 most recently used groups, and the search finds
   the rest or creates a new group. A page can be in several groups; coloured dots on a card
-  show which. The **Groups** view (third option in the sort switch) lists each group with
-  its pages, open or not: click to switch to or reopen a page, **Open all**, rename a group
-  by clicking its name, and remove pages or delete groups with Undo. Groups are saved in
+  show which. The **Groups** view (third option in the sort switch) shows each group as a
+  folder, with its newest pages peeking out; the search box finds folders by name or by the
+  pages inside. Open a folder to see its pages, newest first: click to switch to or reopen a
+  page, **Open all**, rename the group by clicking its name, and remove pages or delete the
+  group with Undo. Esc goes back to the folders. Groups are saved in
   the extension's local storage, separate from Chrome's own tab groups
 - Filter by title or URL (`/` to focus the search, `Enter` to open the first match)
 - `Esc` clears the filter, or closes the grid and returns to the tab you came from
