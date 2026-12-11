@@ -236,6 +236,9 @@ async function openGrid(current) {
 
   const existing = await chrome.tabs.query({ url: GRID_URL });
   const inWindow = existing.find((t) => current && t.windowId === current.windowId) || existing[0];
+  // Safety net: there should only ever be one grid tab.
+  const extras = existing.filter((t) => t.id !== inWindow?.id).map((t) => t.id);
+  if (extras.length) await chrome.tabs.remove(extras).catch(() => {});
   if (inWindow) {
     await chrome.tabs.update(inWindow.id, { active: true });
     await chrome.windows.update(inWindow.windowId, { focused: true });
@@ -246,9 +249,24 @@ async function openGrid(current) {
 
 // ---------- Event wiring ----------
 
-chrome.action.onClicked.addListener((tab) => {
-  toggleGrid(tab).catch((e) => console.error('Tab Grid toggle failed', e));
-});
+// Run toggles one at a time. Opening waits for a screenshot first, so without
+// this, rapid clicks would each see "no grid yet" and open duplicate tabs.
+let toggleChain = Promise.resolve();
+function queueToggle(tab) {
+  toggleChain = toggleChain
+    .then(async () => {
+      // A queued click's tab info may be stale (e.g. it was the grid we just
+      // closed), so re-read the active tab in that window.
+      const fresh = tab
+        ? (await chrome.tabs.query({ active: true, windowId: tab.windowId }))[0]
+        : undefined;
+      await toggleGrid(fresh);
+    })
+    .catch((e) => console.error('Tab Grid toggle failed', e));
+  return toggleChain;
+}
+
+chrome.action.onClicked.addListener((tab) => queueToggle(tab));
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   if (!bulkCapturing) enqueueCapture(tabId, { delay: 300 });
