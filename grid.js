@@ -5,6 +5,7 @@ const gridEl = document.getElementById('grid');
 const countEl = document.getElementById('count');
 const searchEl = document.getElementById('search');
 const groupEl = document.getElementById('group');
+const sortEl = document.getElementById('sort');
 const captureBtn = document.getElementById('capture');
 const progressEl = document.getElementById('progress');
 const cardTpl = document.getElementById('card-tpl');
@@ -15,6 +16,11 @@ const thumbs = new Map(); // tabId -> { dataUrl, ts, url }
 let selfTabId = null;
 
 groupEl.checked = localStorage.getItem('groupByWindow') !== 'false';
+sortEl.value = localStorage.getItem('sort') === 'recent' ? 'recent' : 'tabs';
+
+// Most recently used first. tab.lastAccessed is maintained by Chrome itself.
+const byRecent = (a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0);
+const sortingByRecent = () => sortEl.value === 'recent';
 
 function faviconUrl(pageUrl, size = 32) {
   const u = new URL(chrome.runtime.getURL('/_favicon/'));
@@ -76,7 +82,8 @@ function updateCard(el, tab) {
   const title = tab.title || tab.url || 'Untitled';
   const titleEl = el.querySelector('.title');
   if (titleEl.textContent !== title) titleEl.textContent = title;
-  const host = hostOf(tab.url || tab.pendingUrl);
+  let host = hostOf(tab.url || tab.pendingUrl);
+  if (sortingByRecent() && tab.lastAccessed) host += ` · ${timeAgo(tab.lastAccessed)}`;
   const hostEl = el.querySelector('.host');
   if (hostEl.textContent !== host) hostEl.textContent = host;
 
@@ -146,12 +153,14 @@ async function render() {
 
   const seen = new Set();
   const grouped = groupEl.checked;
+  const recent = sortingByRecent();
   const sections = [];
-  let flat = null;
+  const flatTabs = [];
   let total = 0;
 
   windows.forEach((win, i) => {
     const tabs = win.tabs.filter((t) => t.id !== selfTabId && !(t.url || '').startsWith(GRID_URL));
+    if (recent) tabs.sort(byRecent);
     total += tabs.length;
     const cardEls = tabs.map((tab) => {
       seen.add(tab.id);
@@ -172,10 +181,17 @@ async function render() {
       section.append(h2, list);
       sections.push(section);
     } else {
-      flat ??= Object.assign(document.createElement('div'), { className: 'cards' });
-      flat.append(...cardEls);
+      flatTabs.push(...tabs);
     }
   });
+
+  // Ungrouped: one list across all windows (by recency across windows too).
+  let flat = null;
+  if (!grouped && flatTabs.length) {
+    if (recent) flatTabs.sort(byRecent);
+    flat = Object.assign(document.createElement('div'), { className: 'cards' });
+    flat.append(...flatTabs.map((t) => cards.get(t.id)));
+  }
 
   for (const id of [...cards.keys()]) if (!seen.has(id)) cards.delete(id);
 
@@ -304,6 +320,11 @@ function closeGrid() {
   chrome.runtime.sendMessage({ type: 'close-grid' }).catch(() => window.close());
 }
 
+sortEl.addEventListener('change', () => {
+  localStorage.setItem('sort', sortEl.value);
+  render();
+});
+
 groupEl.addEventListener('change', () => {
   localStorage.setItem('groupByWindow', String(groupEl.checked));
   render();
@@ -369,6 +390,7 @@ document.addEventListener('visibilitychange', async () => {
 // Refresh the "updated N min ago" tooltips occasionally.
 setInterval(() => {
   for (const [id, el] of cards) applyThumb(el, id);
+  if (sortingByRecent()) render(); // refresh the "N min ago" labels
 }, 60_000);
 
 (async function init() {

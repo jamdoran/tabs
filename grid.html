@@ -11,6 +11,12 @@
   <header class="toolbar">
     <h1>Tab Grid <span id="count" class="count"></span></h1>
     <input id="search" type="search" placeholder="Filter tabs by title or URL  ( / )" autocomplete="off" autofocus>
+    <label class="toggle">Sort
+      <select id="sort">
+        <option value="tabs">Tab order</option>
+        <option value="recent">Last visited</option>
+      </select>
+    </label>
     <label class="toggle"><input id="group" type="checkbox" checked> Group by window</label>
     <button id="capture" type="button" title="Briefly switches to each tab without a thumbnail to capture it">Capture missing</button>
   </header>

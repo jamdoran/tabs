@@ -63,6 +63,15 @@ h1 { margin: 0; font-size: 16px; font-weight: 600; white-space: nowrap; }
 
 .toggle { display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; user-select: none; }
 
+#sort {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
 button#capture {
   margin-left: auto;
   padding: 7px 12px;

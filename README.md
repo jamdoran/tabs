@@ -7,6 +7,7 @@ the grid and return to the tab you were on.
 ## Features
 
 - Thumbnail of every tab, grouped by window (current window first)
+- Sort by tab order or by **last visited** (most recent first, with how long ago)
 - Kept up to date automatically: thumbnails refresh when you switch to a tab, when it
   finishes loading, when its window gains focus, and every 30 seconds for visible tabs
 - The grid updates live as tabs open, close, move, or change title
