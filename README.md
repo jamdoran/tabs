@@ -6,7 +6,7 @@ the grid and return to the tab you were on.
 
 ## Features
 
-- Thumbnail of every tab, grouped by window (current window first)
+- Thumbnail of every tab, grouped by window (current window first). Chrome's own `chrome://` pages are left out
 - Sort by tab order (rightmost tab first) or by **last visited** (most recent first). Every card shows "5 min ago"
   for the last 12 hours and the exact time beyond that ("Yesterday 4:10 PM")
 - Kept up to date automatically: thumbnails refresh when you switch to a tab, when it

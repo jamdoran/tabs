@@ -15,6 +15,9 @@ const cardTpl = document.getElementById('card-tpl');
 const closedEl = document.getElementById('closed');
 
 const GRID_URL = chrome.runtime.getURL('grid.html');
+// Pages the grid never shows: itself and Chrome's own chrome:// pages.
+const isHiddenUrl = (url) => !url || url.startsWith(GRID_URL) || /^chrome:\/\//i.test(url);
+const isHiddenTab = (t) => t.id === selfTabId || isHiddenUrl(t.url || t.pendingUrl);
 const cards = new Map(); // tabId -> card element
 const thumbs = new Map(); // tabId -> { dataUrl, ts, url }
 const selected = new Set(); // tabIds picked for bulk actions
@@ -228,7 +231,7 @@ async function render() {
   // Current window first, then the rest in their natural order.
   windows.sort((a, b) => (b.id === current.id) - (a.id === current.id));
 
-  const allTabs = windows.flatMap((w) => w.tabs).filter((t) => t.id !== selfTabId && !(t.url || '').startsWith(GRID_URL));
+  const allTabs = windows.flatMap((w) => w.tabs).filter((t) => !isHiddenTab(t));
   dupToClose = findDuplicates(allTabs);
 
   const seen = new Set();
@@ -237,9 +240,12 @@ async function render() {
   const sections = [];
   const flatTabs = [];
   let total = 0;
+  let shownWindows = 0;
 
   windows.forEach((win, i) => {
-    const tabs = win.tabs.filter((t) => t.id !== selfTabId && !(t.url || '').startsWith(GRID_URL));
+    const tabs = win.tabs.filter((t) => !isHiddenTab(t));
+    if (!tabs.length && win.id !== current.id) return; // only chrome:// pages in it
+    shownWindows++;
     // Recent: most recently used first. Tab order: rightmost tab first, reading
     // leftwards along the tab strip (newly opened tabs usually land on the right).
     if (recent) tabs.sort(byRecent);
@@ -282,7 +288,7 @@ async function render() {
   const focusedId = document.activeElement?.closest?.('.card')?.dataset.tabId;
   gridEl.replaceChildren(...(grouped ? sections : flat ? [flat] : []));
   if (focusedId) cards.get(Number(focusedId))?.focus({ preventScroll: true });
-  countEl.textContent = `${total} tab${total === 1 ? '' : 's'} · ${windows.length} window${windows.length === 1 ? '' : 's'}`;
+  countEl.textContent = `${total} tab${total === 1 ? '' : 's'} · ${shownWindows} window${shownWindows === 1 ? '' : 's'}`;
   updateDedupeButton();
   syncSelection();
   applyFilter();
@@ -760,10 +766,10 @@ async function renderClosed() {
   const items = [];
   for (const entry of recent) {
     if (entry.tab) {
-      if ((entry.tab.url || '').startsWith(GRID_URL)) continue; // the grid itself
+      if (isHiddenUrl(entry.tab.url)) continue; // the grid itself, chrome:// pages
       items.push({ sessionId: entry.tab.sessionId, tab: entry.tab, when: entry.lastModified });
     } else if (entry.window) {
-      const tabs = entry.window.tabs.filter((t) => !(t.url || '').startsWith(GRID_URL));
+      const tabs = entry.window.tabs.filter((t) => !isHiddenUrl(t.url));
       if (!tabs.length) continue;
       items.push({ sessionId: entry.window.sessionId, tab: tabs[0], when: entry.lastModified, windowTabs: tabs.length });
     }
@@ -829,7 +835,7 @@ let historyQuery = '';
 let historyUrls = []; // object URLs for thumbnails currently shown
 
 async function loadHistory() {
-  historyCache ??= (await history.allClosed()).reverse();
+  historyCache ??= (await history.allClosed()).filter((e) => !isHiddenUrl(e.url)).reverse();
   return historyCache;
 }
 
@@ -1165,7 +1171,7 @@ function closeFolder() {
 
 async function renderGroupsView() {
   clearSelection();
-  const openTabs = (await chrome.tabs.query({})).filter((t) => !(t.url || '').startsWith(GRID_URL));
+  const openTabs = (await chrome.tabs.query({})).filter((t) => !isHiddenUrl(t.url));
   const openByKey = new Map(openTabs.map((t) => [groups.pageKey(t.url), t]));
   const sorted = [...groupsCache].sort(groups.byRecentUse);
   if (openFolderId && !groupsCache.some((g) => g.id === openFolderId)) openFolderId = null;

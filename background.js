@@ -420,7 +420,7 @@ let lastPrune = 0;
 
 function loggable(url) {
   if (!url || url.startsWith(GRID_URL)) return false;
-  return !/^(chrome:\/\/newtab|about:blank|chrome-search:)/i.test(url);
+  return !/^(chrome:\/\/|about:blank|chrome-search:)/i.test(url);
 }
 
 function logRecentlyClosed() {
