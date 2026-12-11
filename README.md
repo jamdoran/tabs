@@ -25,7 +25,7 @@ the grid and return to the tab you were on.
 - **90 days of closed tabs**: every closed tab is kept for 90 days with a small thumbnail.
   Type in the search box and matching closed tabs appear under your open ones; click to
   reopen. Stored locally in IndexedDB and pruned automatically
-- **Groups**: drag one or more cards onto the **Add to group** drop zone (bottom right) to
+- **Groups**: drag one or more cards onto the **Add to group** button in the toolbar to
   pick a group. The picker shows your 10 most recently used groups, and the search finds
   the rest or creates a new group. A page can be in several groups; coloured dots on a card
   show which. The **Groups** view (third option in the sort switch) lists each group with

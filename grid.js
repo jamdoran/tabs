@@ -996,6 +996,10 @@ dropzone.addEventListener('click', () => {
   else toast('Drag one or more tab cards onto “Add to group”. Tip: select several first.');
 });
 
+dropzone.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); dropzone.click(); }
+});
+
 // --- Picker dialog ---
 
 function openGroupDialog(tabIds) {
@@ -1156,7 +1160,7 @@ async function renderGroupsView() {
     empty.className = 'groups-empty';
     empty.innerHTML = `${dropzone.querySelector('svg').outerHTML}
       <h3>No groups yet</h3>
-      <p>Switch to <b>Tab order</b> or <b>Recent</b>, then drag tab cards onto <b>Add to group</b> in the corner.
+      <p>Switch to <b>Tab order</b> or <b>Recent</b>, then drag tab cards onto <b>Add to group</b> in the toolbar.
       Select several first to add them together. A tab can be in as many groups as you like.</p>`;
     gridEl.replaceChildren(empty);
     return;

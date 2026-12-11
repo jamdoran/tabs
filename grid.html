@@ -16,6 +16,35 @@
       <button type="button" role="radio" data-value="recent" title="Most recently used first">Recent</button>
       <button type="button" role="radio" data-value="groups" title="Your groups">Groups</button>
     </div>
+    <div id="dropzone" class="dropzone" role="button" tabindex="0" title="Drag tab cards here to add them to a group">
+      <svg class="dz-art" viewBox="0 0 120 96" aria-hidden="true">
+        <defs>
+          <linearGradient id="dz-front" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#5b8ff9"/><stop offset="1" stop-color="#2f6feb"/>
+          </linearGradient>
+          <linearGradient id="dz-mid" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#c9a4ff"/><stop offset="1" stop-color="#a142f4"/>
+          </linearGradient>
+          <linearGradient id="dz-back" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#7fd39b"/><stop offset="1" stop-color="#188038"/>
+          </linearGradient>
+        </defs>
+        <g class="dz-card dz-back"><rect x="22" y="14" width="64" height="46" rx="9" fill="url(#dz-back)" transform="rotate(-12 54 37)"/></g>
+        <g class="dz-card dz-mid"><rect x="30" y="18" width="64" height="46" rx="9" fill="url(#dz-mid)" transform="rotate(8 62 41)"/></g>
+        <g class="dz-card dz-front">
+          <rect x="26" y="28" width="68" height="50" rx="10" fill="url(#dz-front)"/>
+          <rect x="26" y="28" width="68" height="11" rx="10" fill="#fff" opacity=".25"/>
+          <rect x="34" y="47" width="36" height="5" rx="2.5" fill="#fff" opacity=".7"/>
+          <rect x="34" y="57" width="26" height="5" rx="2.5" fill="#fff" opacity=".5"/>
+        </g>
+        <g class="dz-plus">
+          <circle cx="92" cy="74" r="15" fill="#fff"/>
+          <circle cx="92" cy="74" r="12.5" fill="#1f2328"/>
+          <path d="M92 67.5v13M85.5 74h13" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+        </g>
+      </svg>
+      <div class="dz-text"><b>Add to group</b><span class="dz-sub">Drop tabs here</span></div>
+    </div>
     <label class="toggle"><input id="group" type="checkbox" checked> Group by window</label>
     <button id="dedupe" class="tool-btn" type="button" hidden title="Review pages that are open more than once"></button>
     <button id="capture" type="button" title="Briefly switches to each tab without a thumbnail to capture it">Capture missing</button>
@@ -49,35 +78,6 @@
       <button type="button" id="dupe-confirm" class="dlg-btn danger"></button>
     </footer>
   </dialog>
-  <div id="dropzone" class="dropzone" title="Drag tab cards here to add them to a group">
-    <svg class="dz-art" viewBox="0 0 120 96" aria-hidden="true">
-      <defs>
-        <linearGradient id="dz-front" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#5b8ff9"/><stop offset="1" stop-color="#2f6feb"/>
-        </linearGradient>
-        <linearGradient id="dz-mid" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#c9a4ff"/><stop offset="1" stop-color="#a142f4"/>
-        </linearGradient>
-        <linearGradient id="dz-back" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#7fd39b"/><stop offset="1" stop-color="#188038"/>
-        </linearGradient>
-      </defs>
-      <g class="dz-card dz-back"><rect x="22" y="14" width="64" height="46" rx="9" fill="url(#dz-back)" transform="rotate(-12 54 37)"/></g>
-      <g class="dz-card dz-mid"><rect x="30" y="18" width="64" height="46" rx="9" fill="url(#dz-mid)" transform="rotate(8 62 41)"/></g>
-      <g class="dz-card dz-front">
-        <rect x="26" y="28" width="68" height="50" rx="10" fill="url(#dz-front)"/>
-        <rect x="26" y="28" width="68" height="11" rx="10" fill="#fff" opacity=".25"/>
-        <rect x="34" y="47" width="36" height="5" rx="2.5" fill="#fff" opacity=".7"/>
-        <rect x="34" y="57" width="26" height="5" rx="2.5" fill="#fff" opacity=".5"/>
-      </g>
-      <g class="dz-plus">
-        <circle cx="92" cy="74" r="15" fill="#fff"/>
-        <circle cx="92" cy="74" r="12.5" fill="#1f2328"/>
-        <path d="M92 67.5v13M85.5 74h13" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
-      </g>
-    </svg>
-    <div class="dz-text"><b>Add to group</b><span class="dz-sub">Drag tabs here</span></div>
-  </div>
   <dialog id="group-dialog" class="dupe-dialog group-dialog" aria-labelledby="group-dialog-title">
     <header>
       <h2 id="group-dialog-title"></h2>
