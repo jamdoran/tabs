@@ -15,6 +15,11 @@ const REFRESH_ALARM = 'refresh-thumbs';
 
 const thumbKey = (tabId) => `thumb:${tabId}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Resolve with `fallback` if `promise` hasn't settled within `ms`. Some Chrome
+// calls (notably captureVisibleTab on a window that isn't on screen) can stall,
+// and nothing that awaits them should be able to wedge the extension.
+const withTimeout = (promise, ms, fallback) =>
+  Promise.race([promise, sleep(ms).then(() => fallback)]);
 
 let bulkCapturing = false;
 
@@ -59,7 +64,12 @@ async function captureTab(tabId) {
 
   let dataUrl;
   try {
-    dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 80 });
+    dataUrl = await withTimeout(
+      chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 80 }),
+      2000,
+      null
+    );
+    if (!dataUrl) return false;
   } catch {
     return false; // e.g. page not capturable, devtools focused, window hidden
   }
@@ -218,9 +228,10 @@ async function closeGrid(gridTab) {
   const { returnTabId } = await chrome.storage.session.get('returnTabId');
   if (returnTabId != null) {
     const back = await chrome.tabs.get(returnTabId).catch(() => null);
-    if (back) {
+    // Only go back if it's in the grid's own window; jumping to another window
+    // after you've deliberately switched back to this one is disorienting.
+    if (back && back.windowId === gridTab.windowId) {
       await chrome.tabs.update(back.id, { active: true }).catch(() => {});
-      await chrome.windows.update(back.windowId, { focused: true }).catch(() => {});
     }
   }
   await chrome.tabs.remove(gridTab.id).catch(() => {});
@@ -231,7 +242,8 @@ async function openGrid(current) {
   // a fresh shot of what the user was just looking at.
   if (current) {
     await chrome.storage.session.set({ returnTabId: current.id });
-    await enqueueCapture(current.id);
+    // Don't let a slow or queued-up screenshot hold up opening the grid.
+    await withTimeout(enqueueCapture(current.id), 1500);
   }
 
   const existing = await chrome.tabs.query({ url: GRID_URL });
@@ -243,7 +255,11 @@ async function openGrid(current) {
     await chrome.tabs.update(inWindow.id, { active: true });
     await chrome.windows.update(inWindow.windowId, { focused: true });
   } else {
-    await chrome.tabs.create({ url: GRID_URL, index: current ? current.index + 1 : undefined });
+    await chrome.tabs.create({
+      url: GRID_URL,
+      windowId: current?.windowId,
+      index: current ? current.index + 1 : undefined,
+    });
   }
 }
 
@@ -253,16 +269,21 @@ async function openGrid(current) {
 // this, rapid clicks would each see "no grid yet" and open duplicate tabs.
 let toggleChain = Promise.resolve();
 function queueToggle(tab) {
-  toggleChain = toggleChain
-    .then(async () => {
-      // A queued click's tab info may be stale (e.g. it was the grid we just
-      // closed), so re-read the active tab in that window.
-      const fresh = tab
-        ? (await chrome.tabs.query({ active: true, windowId: tab.windowId }))[0]
-        : undefined;
-      await toggleGrid(fresh);
-    })
-    .catch((e) => console.error('Tab Grid toggle failed', e));
+  // Clicking while looking at the grid always closes it straight away, even if
+  // an earlier click is still being processed.
+  if (tab?.url?.startsWith(GRID_URL)) {
+    return closeGrid(tab).catch((e) => console.error('Tab Grid close failed', e));
+  }
+  const step = toggleChain.then(async () => {
+    // A queued click's tab info may be stale (e.g. it was the grid we just
+    // closed), so re-read the active tab in that window.
+    const fresh = tab
+      ? (await chrome.tabs.query({ active: true, windowId: tab.windowId }))[0]
+      : undefined;
+    await toggleGrid(fresh);
+  });
+  // Never let one stuck step block every later click.
+  toggleChain = withTimeout(step, 5000).catch((e) => console.error('Tab Grid toggle failed', e));
   return toggleChain;
 }
 
