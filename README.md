@@ -20,11 +20,11 @@ the grid and return to the tab you were on.
 - **Select several tabs**: click the round check on a card, Cmd/Ctrl-click, or Shift-click
   for a range (Cmd/Ctrl+A selects all). Then close them or move them to a new window.
   Esc clears the selection
-- **Recently closed**: the last 12 closed tabs and windows, with thumbnails, at the bottom
-  of the grid; click one to reopen it
-- **90 days of closed tabs**: every closed tab is kept for 90 days with a small thumbnail.
-  Type in the search box and matching closed tabs appear under your open ones; click to
-  reopen. Stored locally in IndexedDB and pruned automatically
+- **Closed** (fourth option in the switch): every tab closed in the last 90 days, newest
+  first and grouped by day, with thumbnails; the search box filters them. Click one to
+  reopen it (recent ones come back with their back/forward history). On the main page,
+  a search that matches closed tabs shows a one-line link to them instead of the cards.
+  Stored locally in IndexedDB and pruned automatically
 - **Groups**: drag one or more cards onto the **Add to group** button in the toolbar to
   pick a group. The picker shows your 10 most recently used groups, and the search finds
   the rest or creates a new group. A page can be in several groups; coloured dots on a card

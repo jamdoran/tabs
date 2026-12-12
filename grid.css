@@ -338,28 +338,31 @@ body.selecting .toast { bottom: 80px; }
 .toast-act[hidden] { display: none; }
 .toast-act:hover { background: rgba(255, 255, 255, 0.24); }
 
-/* ---------- Recently closed ---------- */
+/* ---------- Closed view ---------- */
 
-.closed { padding: 0 24px 96px; }
-.closed[hidden] { display: none; }
-.closed h2 {
-  margin: 8px 0 12px;
+body.closed-view label.toggle, body.closed-view .dropzone, body.closed-view #dedupe { display: none !important; }
+.closed-hint {
+  margin: -32px 24px 96px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.closed-hint[hidden] { display: none; }
+.closed-hint button, .show-more {
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--accent);
+  font: inherit;
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
+  cursor: pointer;
 }
-.closed-cards { --card-min: 190px; gap: 14px; }
-.closed h2 .hint { margin-left: 8px; font-weight: 400; letter-spacing: 0; text-transform: none; }
-.history-more { color: var(--muted); font-size: 12px; margin: 14px 0 0; }
+.closed-hint button:hover, .show-more:hover { border-color: var(--accent); }
+.show-more { display: block; margin: 28px auto 0; padding: 7px 16px; }
 .closed-card .when.many::after { content: attr(data-times); margin-left: 4px; opacity: 0.8; }
-.closed-card { opacity: 0.72; filter: saturate(0.6); }
-.closed-card:hover, .closed-card:focus-visible { opacity: 1; filter: none; }
 .closed-card .badges { display: none; }
-.closed-card .scrim { padding-top: 40px; }
-.closed-card .title { font-size: 12px; }
-.closed-card .host { font-size: 11px; }
 
 /* ---------- Duplicates dialog ---------- */
 
@@ -609,7 +612,7 @@ body.over-dropzone .dz-art .dz-front { transform: translateY(-5px); }
 
 /* ---------- Groups view ---------- */
 
-body.groups-view #group, body.groups-view label.toggle, body.groups-view #closed, body.groups-view #history { display: none !important; }
+body.groups-view #group, body.groups-view label.toggle { display: none !important; }
 .group-head { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
 .g-back {
   padding: 4px 10px 4px 8px;

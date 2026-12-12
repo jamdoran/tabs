@@ -15,6 +15,7 @@
       <button type="button" role="radio" data-value="tabs">Tab order</button>
       <button type="button" role="radio" data-value="recent" title="Most recently used first">Recent</button>
       <button type="button" role="radio" data-value="groups" title="Your groups">Groups</button>
+      <button type="button" role="radio" data-value="closed" title="Tabs closed in the last 90 days">Closed</button>
     </div>
     <div id="dropzone" class="dropzone" role="button" tabindex="0" title="Drag tab cards here to add them to a group">
       <svg class="dz-art" viewBox="0 0 120 96" aria-hidden="true">
@@ -51,15 +52,7 @@
   </header>
   <div id="progress" class="progress" hidden><div class="bar"></div><span class="label"></span></div>
   <main id="grid"></main>
-  <section id="closed" class="closed" hidden>
-    <h2>Recently closed <span id="history-hint" class="hint"></span></h2>
-    <div class="cards closed-cards"></div>
-  </section>
-  <section id="history" class="closed" hidden>
-    <h2 id="history-head"></h2>
-    <div class="cards closed-cards"></div>
-    <p id="history-more" class="history-more" hidden></p>
-  </section>
+  <p id="closed-hint" class="closed-hint" hidden></p>
   <div id="selection-bar" class="selection-bar" hidden>
     <span id="selection-count"></span>
     <button type="button" data-act="close">Close</button>
