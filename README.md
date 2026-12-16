@@ -25,6 +25,11 @@ the grid and return to the tab you were on.
   reopen it (recent ones come back with their back/forward history). On the main page,
   a search that matches closed tabs shows a one-line link to them instead of the cards.
   Stored locally in IndexedDB and pruned automatically
+- **Favourites**: hover over a card and click the star (or press `S` on a focused card, or
+  select several and choose **Star**). Stars follow the page, so a favourite stays after
+  its tab closes. The **Favourites** view (fifth option in the switch) shows them newest
+  first: click to switch to an open one or reopen a closed one, click the star to remove it
+  (with Undo). You can also star pages from the Closed view or inside a group
 - **Groups**: drag one or more cards onto the **Add to group** button in the toolbar to
   pick a group. The picker shows your 10 most recently used groups, and the search finds
   the rest or creates a new group. A page can be in several groups; coloured dots on a card

@@ -16,6 +16,7 @@
       <button type="button" role="radio" data-value="recent" title="Most recently used first">Recent</button>
       <button type="button" role="radio" data-value="groups" title="Your groups">Groups</button>
       <button type="button" role="radio" data-value="closed" title="Tabs closed in the last 90 days">Closed</button>
+      <button type="button" role="radio" data-value="favourites" title="Pages you starred">Favourites</button>
     </div>
     <div id="dropzone" class="dropzone" role="button" tabindex="0" title="Drag tab cards here to add them to a group">
       <svg class="dz-art" viewBox="0 0 120 96" aria-hidden="true">
@@ -56,6 +57,7 @@
   <div id="selection-bar" class="selection-bar" hidden>
     <span id="selection-count"></span>
     <button type="button" data-act="close">Close</button>
+    <button type="button" data-act="star">Star</button>
     <button type="button" data-act="window">Move to new window</button>
     <button type="button" data-act="all">Select all</button>
     <button type="button" data-act="clear" class="sel-clear" aria-label="Clear selection" title="Clear selection (Esc)">×</button>
@@ -99,6 +101,7 @@
           <img class="favicon" alt="" width="16" height="16">
           <div class="title"></div>
           <span class="gdots"></span>
+          <button class="star" type="button" title="Add to favourites (S)" aria-label="Add to favourites" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.75 5.58 6.16.9-4.46 4.34 1.05 6.13L12 16.86l-5.5 2.9 1.05-6.14L3.1 9.28l6.15-.9z"/></svg></button>
           <button class="close" type="button" title="Close tab" aria-label="Close tab">×</button>
         </div>
         <div class="host"></div>

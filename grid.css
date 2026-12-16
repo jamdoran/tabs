@@ -340,7 +340,8 @@ body.selecting .toast { bottom: 80px; }
 
 /* ---------- Closed view ---------- */
 
-body.closed-view label.toggle, body.closed-view .dropzone, body.closed-view #dedupe { display: none !important; }
+body.closed-view label.toggle, body.closed-view .dropzone, body.closed-view #dedupe,
+body.favs-view label.toggle, body.favs-view .dropzone, body.favs-view #dedupe { display: none !important; }
 .closed-hint {
   margin: -32px 24px 96px;
   text-align: center;
@@ -740,3 +741,41 @@ body.groups-view #group, body.groups-view label.toggle { display: none !importan
 .groups-empty svg { width: 180px; height: 144px; }
 .groups-empty h3 { margin: 8px 0 6px; color: var(--text); font-size: 17px; }
 .groups-empty p { margin: 0; line-height: 1.55; }
+
+/* ---------- Favourites ---------- */
+
+.star {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  margin: -2px 0;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, transform 0.15s;
+}
+.star svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.card:hover .star, .card:focus-within .star { opacity: 0.85; }
+.star:hover { opacity: 1; background: rgba(255, 255, 255, 0.2); }
+.card.starred .star { opacity: 1; color: #fbbc04; }
+.card.starred .star svg { fill: currentColor; stroke: #b07f00; stroke-width: 1; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4)); }
+.card.just-starred .star { animation: star-pop 0.5s cubic-bezier(0.2, 0.8, 0.2, 1.4); }
+@keyframes star-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.5) rotate(-12deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+.fav-card:not(.is-open) { opacity: 0.85; }
+.fav-card:not(.is-open):hover { opacity: 1; }
+.fav-card.is-open .when { background: color-mix(in srgb, #188038 85%, transparent); }
+
+.favs-empty { max-width: 480px; margin: 70px auto; text-align: center; color: var(--muted); }
+.favs-empty svg { width: 96px; height: 96px; fill: #fbbc04; filter: drop-shadow(0 8px 18px rgba(251, 188, 4, 0.45)); }
+.favs-empty h3 { margin: 12px 0 6px; color: var(--text); font-size: 17px; }
+.favs-empty p { margin: 0; line-height: 1.55; }

@@ -3,6 +3,7 @@
 
 import * as history from './history.js';
 import * as groups from './groups.js';
+import * as favourites from './favourites.js';
 
 const gridEl = document.getElementById('grid');
 const countEl = document.getElementById('count');
@@ -23,13 +24,16 @@ const selected = new Set(); // tabIds picked for bulk actions
 let closedThumbs = []; // [{ url, dataUrl, ts }] saved when tabs close
 let groupsCache = []; // see groups.js
 let groupsByPage = new Map(); // pageKey -> [group]
+let favsCache = []; // starred pages, newest first
+let favKeys = new Set(); // their pageKeys
 let dupToClose = new Set(); // tabIds that "Close duplicates" would close
 let lastClicked = null; // anchor for Shift-click range selection
 let selfTabId = null;
 
 groupEl.checked = localStorage.getItem('groupByWindow') !== 'false';
 let openFolderId = null; // the group open in the Groups view, if any
-let sortMode = ['recent', 'groups', 'closed'].includes(localStorage.getItem('sort')) ? localStorage.getItem('sort') : 'tabs';
+let sortMode = ['recent', 'groups', 'closed', 'favourites'].includes(localStorage.getItem('sort')) ? localStorage.getItem('sort') : 'tabs';
+const isTabView = () => sortMode === 'tabs' || sortMode === 'recent';
 function syncSortButtons() {
   for (const b of sortEl.querySelectorAll('button')) {
     b.setAttribute('aria-checked', String(b.dataset.value === sortMode));
@@ -93,7 +97,7 @@ function createCard(tab) {
   const el = cardTpl.content.firstElementChild.cloneNode(true);
   el.dataset.tabId = tab.id;
   el.addEventListener('click', (e) => {
-    if (e.target.closest('.close')) return;
+    if (e.target.closest('.close, .star')) return;
     const id = Number(el.dataset.tabId);
     // Selecting: the round check, Cmd/Ctrl-click, Shift-click for a range, or
     // any plain click once something is already selected.
@@ -135,6 +139,7 @@ function createCard(tab) {
 
 function updateCard(el, tab) {
   el._tab = tab;
+  setStarred(el, favKeys.has(groups.pageKey(tab.url || tab.pendingUrl || '')));
   el.dataset.windowId = tab.windowId;
   el.dataset.search = `${tab.title || ''} ${tab.url || ''}`.toLowerCase();
   el.classList.toggle('active', tab.active);
@@ -222,8 +227,10 @@ function scheduleRender() {
 async function render() {
   document.body.classList.toggle('groups-view', sortMode === 'groups');
   document.body.classList.toggle('closed-view', sortMode === 'closed');
-  if (sortMode === 'groups') return renderGroupsView();
+  document.body.classList.toggle('favs-view', sortMode === 'favourites');
+  if (sortMode === 'groups') return renderGroupsView().then(syncStars);
   if (sortMode === 'closed') return renderClosedView();
+  if (sortMode === 'favourites') return renderFavouritesView();
   const [windows, current] = await Promise.all([
     chrome.windows.getAll({ populate: true, windowTypes: ['normal'] }),
     chrome.windows.getCurrent(),
@@ -299,6 +306,7 @@ function applyFilter() {
   const q = searchEl.value.trim().toLowerCase();
   if (sortMode === 'groups') return filterGroupsView(q);
   if (sortMode === 'closed') return scheduleClosedView({ resetLimit: true });
+  if (sortMode === 'favourites') return filterFavourites(q);
   const terms = q.split(/\s+/).filter(Boolean);
   let visible = 0;
   for (const el of cards.values()) {
@@ -470,6 +478,11 @@ document.addEventListener('keydown', (e) => {
   }
   const el = document.activeElement?.closest?.('.card');
   if (!el) return;
+  if (e.key.toLowerCase() === 's' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    toggleStar(el);
+    return;
+  }
   const list = visibleCards();
   const i = list.indexOf(el);
   const cols = getComputedStyle(el.parentElement).gridTemplateColumns.split(' ').length;
@@ -516,7 +529,7 @@ setInterval(() => {
 
 (async function init() {
   selfTabId = (await chrome.tabs.getCurrent())?.id ?? null;
-  await Promise.all([loadThumbs(), loadGroups(), loadClosedThumbs()]);
+  await Promise.all([loadThumbs(), loadGroups(), loadClosedThumbs(), loadFavourites()]);
   await render();
 })();
 
@@ -699,7 +712,7 @@ function selectRange(fromId, toId) {
 }
 
 function selectAllVisible() {
-  if (sortMode === 'groups' || sortMode === 'closed') return;
+  if (!isTabView()) return;
   for (const c of visibleCards()) selected.add(Number(c.dataset.tabId));
   syncSelection();
 }
@@ -748,6 +761,7 @@ async function moveSelectedToNewWindow() {
 selectionBar.addEventListener('click', (e) => {
   const act = e.target.closest('button')?.dataset.act;
   if (act === 'close') closeSelected();
+  else if (act === 'star') starSelected();
   else if (act === 'window') moveSelectedToNewWindow();
   else if (act === 'all') selectAllVisible();
   else if (act === 'clear') clearSelection();
@@ -870,12 +884,14 @@ async function renderClosedView() {
   }
   const y = scrollY;
   gridEl.replaceChildren(...sections);
+  syncStars();
   scrollTo({ top: y });
 }
 
 function closedCard(r, sessionId) {
   const el = cardTpl.content.firstElementChild.cloneNode(true);
   el.classList.add('closed-card');
+  el._page = { url: r.url, title: r.title };
   el.querySelector('.close').remove();
   el.querySelector('.select').remove();
   el.querySelector('.title').textContent = r.title;
@@ -918,7 +934,7 @@ function closedCard(r, sessionId) {
 let hintQuery = null;
 async function updateClosedHint(q) {
   hintQuery = q;
-  if (!q || sortMode === 'closed' || sortMode === 'groups') return (closedHint.hidden = true);
+  if (!q || !isTabView()) return (closedHint.hidden = true);
   const terms = q.split(/\s+/).filter(Boolean);
   const records = await loadHistory();
   if (hintQuery !== q) return;
@@ -1320,6 +1336,7 @@ function renderFolder(g, openByKey) {
 function memberCard(g, m, openTab) {
   const el = cardTpl.content.firstElementChild.cloneNode(true);
   el.classList.add('member-card');
+  el._page = { url: m.url, title: m.title };
   el.classList.toggle('is-open', !!openTab);
   el.querySelector('.select').remove();
   el.querySelector('.title').textContent = openTab?.title || m.title;
@@ -1370,4 +1387,152 @@ function filterGroupsView(q) {
   }
   // Open folder: filter its pages.
   for (const el of gridEl.querySelectorAll('.member-card')) el.hidden = !terms.every((t) => el.dataset.search.includes(t));
+}
+
+// ---------- Favourites ----------
+//
+// Star any card (open, closed, or in a group) to keep the page in Favourites.
+// Stars follow the page URL, so a favourite outlives its tab.
+
+async function loadFavourites() {
+  favsCache = await favourites.all();
+  favKeys = new Set(favsCache.map((f) => groups.pageKey(f.url)));
+}
+
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'local' || !changes.favourites) return;
+  await loadFavourites();
+  if (sortMode === 'favourites') renderFavouritesView();
+  else syncStars();
+});
+
+const cardUrl = (el) => el._tab?.url || el._tab?.pendingUrl || el._page?.url || '';
+
+function setStarred(el, on) {
+  el.classList.toggle('starred', on);
+  const star = el.querySelector('.star');
+  if (!star) return;
+  star.setAttribute('aria-pressed', String(on));
+  star.title = on ? 'Remove from favourites (S)' : 'Add to favourites (S)';
+  star.ariaLabel = on ? 'Remove from favourites' : 'Add to favourites';
+}
+
+function syncStars() {
+  for (const el of gridEl.querySelectorAll('.card')) setStarred(el, favKeys.has(groups.pageKey(cardUrl(el))));
+}
+
+async function pageForCard(el) {
+  const url = cardUrl(el);
+  const title = el._tab?.title || el._page?.title || url;
+  const src = (el._tab && thumbs.get(el._tab.id)?.dataUrl) || (el.classList.contains('has-shot') && el.querySelector('.shot').src);
+  const thumb = src ? await shrinkDataUrl(src, 320).catch(() => undefined) : undefined;
+  return { url, title, thumb };
+}
+
+async function toggleStar(el) {
+  const url = cardUrl(el);
+  if (!url) return;
+  if (favKeys.has(groups.pageKey(url))) {
+    setStarred(el, false);
+    const removed = await favourites.remove(url);
+    if (removed) toast('Removed from favourites', { label: 'Undo', run: () => favourites.restore(removed) });
+  } else {
+    setStarred(el, true);
+    el.classList.add('just-starred');
+    setTimeout(() => el.classList.remove('just-starred'), 600);
+    await favourites.add([await pageForCard(el)]);
+  }
+}
+
+async function starSelected() {
+  const els = selectedInOrder().map((id) => cards.get(id)).filter(Boolean);
+  const pages = await Promise.all(els.map(pageForCard));
+  const added = await favourites.add(pages);
+  toast(added ? `Starred ${added} tab${added === 1 ? '' : 's'}` : 'Already in favourites', {
+    label: 'View',
+    run: () => switchView('favourites'),
+  });
+  clearSelection();
+}
+
+// Clicks on a star never reach the card underneath.
+gridEl.addEventListener(
+  'click',
+  (e) => {
+    const star = e.target.closest('.star');
+    if (!star) return;
+    e.stopPropagation();
+    e.preventDefault();
+    toggleStar(star.closest('.card'));
+  },
+  true
+);
+
+async function renderFavouritesView() {
+  clearSelection();
+  const openTabs = (await chrome.tabs.query({})).filter((t) => !isHiddenUrl(t.url));
+  const openByKey = new Map(openTabs.map((t) => [groups.pageKey(t.url), t]));
+  if (sortMode !== 'favourites') return;
+  countEl.textContent = `${favsCache.length} favourite${favsCache.length === 1 ? '' : 's'}`;
+  if (!favsCache.length) {
+    const empty = document.createElement('div');
+    empty.className = 'favs-empty';
+    empty.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.75 5.58 6.16.9-4.46 4.34 1.05 6.13L12 16.86l-5.5 2.9 1.05-6.14L3.1 9.28l6.15-.9z"/></svg>
+      <h3>No favourites yet</h3>
+      <p>Hover over any tab card and click the <b>star</b> (or press <b>S</b> on a focused card).
+      Starred pages stay here even after you close them.</p>`;
+    gridEl.replaceChildren(empty);
+    return;
+  }
+  const list = Object.assign(document.createElement('div'), { className: 'cards' });
+  list.append(...favsCache.map((f) => favouriteCard(f, openByKey.get(groups.pageKey(f.url)))));
+  gridEl.replaceChildren(list);
+  filterFavourites(searchEl.value.trim().toLowerCase());
+}
+
+function favouriteCard(f, openTab) {
+  const el = cardTpl.content.firstElementChild.cloneNode(true);
+  el.classList.add('fav-card', 'starred');
+  el.classList.toggle('is-open', !!openTab);
+  el._page = { url: f.url, title: f.title };
+  el.querySelector('.select').remove();
+  el.querySelector('.close').remove();
+  setStarred(el, true);
+  el.querySelector('.title').textContent = openTab?.title || f.title;
+  el.querySelector('.host').textContent = hostOf(f.url);
+  el.querySelector('.when').textContent = openTab ? 'Open' : `Starred ${lastVisitedLabel(f.addedAt)}`;
+  el.querySelector('.favicon').src = faviconUrl(f.url, 32);
+  el.querySelector('.big-favicon').src = faviconUrl(f.url, 64);
+  const shot = (openTab && thumbs.get(openTab.id)?.dataUrl) || f.thumb;
+  if (shot) {
+    el.querySelector('.shot').src = shot;
+    el.classList.add('has-shot');
+  }
+  const inGroups = groupsByPage.get(groups.pageKey(f.url)) ?? [];
+  const dots = el.querySelector('.gdots');
+  dots.title = inGroups.length ? `In ${inGroups.map((g) => g.name).join(', ')}` : '';
+  dots.append(...inGroups.slice(0, 4).map((g) => Object.assign(document.createElement('i'), { style: `--g:${g.color}` })));
+  el.dataset.search = `${f.title} ${f.url}`.toLowerCase();
+  el.title = openTab ? `Switch to: ${openTab.title}` : `Open: ${f.title}\n${f.url}`;
+  const open = () =>
+    openTab ? activate(openTab.id, openTab.windowId) : chrome.tabs.create({ url: f.url, windowId: currentWindowId ?? undefined });
+  el.addEventListener('click', open);
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') open();
+  });
+  return el;
+}
+
+function filterFavourites(q) {
+  const terms = q.split(/\s+/).filter(Boolean);
+  let visible = 0;
+  for (const el of gridEl.querySelectorAll('.fav-card')) {
+    el.hidden = !terms.every((t) => el.dataset.search.includes(t));
+    if (!el.hidden) visible++;
+  }
+  let empty = gridEl.querySelector('.empty');
+  if (favsCache.length && !visible) {
+    empty ??= gridEl.appendChild(Object.assign(document.createElement('div'), { className: 'empty' }));
+    empty.textContent = 'No favourites match your filter.';
+  } else empty?.remove();
 }
